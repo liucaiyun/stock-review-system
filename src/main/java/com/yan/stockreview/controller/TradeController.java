@@ -1,5 +1,6 @@
 package com.yan.stockreview.controller;
 
+import com.yan.stockreview.dto.TradeRecordView;
 import com.yan.stockreview.dto.TradeSignalCompare;
 import com.yan.stockreview.entity.TradeRecord;
 import com.yan.stockreview.service.StatsChartService;
@@ -34,8 +35,8 @@ public class TradeController {
     }
 
     @GetMapping("/trades")
-    public List<TradeRecord> list() {
-        return tradeService.list();
+    public List<TradeRecordView> list() {
+        return tradeService.list().stream().map(TradeRecordView::of).toList();
     }
 
     @GetMapping("/trades/signal-compare")
@@ -44,13 +45,13 @@ public class TradeController {
     }
 
     @PostMapping("/trades")
-    public TradeRecord save(@RequestBody TradeRecord record) {
-        return tradeService.save(record);
+    public TradeRecordView save(@RequestBody TradeRecord record) {
+        return TradeRecordView.of(tradeService.save(record));
     }
 
     @PutMapping("/trades/{id}")
-    public TradeRecord update(@PathVariable Long id, @RequestBody TradeRecord record) {
-        return tradeService.update(id, record);
+    public TradeRecordView update(@PathVariable Long id, @RequestBody TradeRecord record) {
+        return TradeRecordView.of(tradeService.update(id, record));
     }
 
     @DeleteMapping("/trades/{id}")

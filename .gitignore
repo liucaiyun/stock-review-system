@@ -14,3 +14,24 @@ Thumbs.db
 tools/out/
 tools/backtest-audit-data/
 tools/pool-data/
+
+# 私有配置：AI Key 等凭证。模板（*.example）要提交，真实文件不提交
+config/secret.properties
+config/*-secret.properties
+config/local.properties
+
+# ---------- 仓库根目录的历史残留，不应提交 ----------
+# 早期调试时把源文件平铺在根目录留下的副本：85 个 .java，绝大多数与 src 里的重复，
+# 少数是更旧的版本。真正生效的代码只有 src/main/java 下那一份。
+# 不提交它们，避免同一份代码在仓库里出现两个版本（最容易被误改错文件）。
+/*.java
+# 构建日志的临时输出（mvn 输出重定向到根目录留下的）
+/compile_out.txt
+/full_compile.txt
+/pkg.txt
+/subj.txt
+/tc.txt
+/*.log
+
+# 临时草稿目录（AI 工具调用的中间结果，不是项目产物）
+.laji/

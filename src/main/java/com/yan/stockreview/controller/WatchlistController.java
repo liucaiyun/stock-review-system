@@ -2,7 +2,7 @@ package com.yan.stockreview.controller;
 
 import com.yan.stockreview.dto.QuoteSnapshot;
 import com.yan.stockreview.dto.WatchSaveRequest;
-import com.yan.stockreview.entity.WatchStock;
+import com.yan.stockreview.dto.WatchStockView;
 import com.yan.stockreview.service.WatchlistService;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +27,8 @@ public class WatchlistController {
     }
 
     @GetMapping
-    public List<WatchStock> list() {
-        return watchlistService.list();
+    public List<WatchStockView> list() {
+        return watchlistService.list().stream().map(WatchStockView::of).toList();
     }
 
     @GetMapping("/quotes")
@@ -37,13 +37,13 @@ public class WatchlistController {
     }
 
     @PostMapping
-    public WatchStock add(@RequestBody WatchSaveRequest body) {
-        return watchlistService.add(body);
+    public WatchStockView add(@RequestBody WatchSaveRequest body) {
+        return WatchStockView.of(watchlistService.add(body));
     }
 
     @PutMapping("/{id}")
-    public WatchStock update(@PathVariable Long id, @RequestBody WatchSaveRequest body) {
-        return watchlistService.update(id, body);
+    public WatchStockView update(@PathVariable Long id, @RequestBody WatchSaveRequest body) {
+        return WatchStockView.of(watchlistService.update(id, body));
     }
 
     @DeleteMapping("/{id}")
@@ -53,8 +53,8 @@ public class WatchlistController {
     }
 
     @GetMapping("/search")
-    public Object search(@RequestParam String q) {
-        return watchlistService.resolve(q);
+    public WatchStockView search(@RequestParam String q) {
+        return WatchStockView.of(watchlistService.resolve(q));
     }
 
     @GetMapping("/boards")

@@ -1,6 +1,7 @@
 package com.yan.stockreview.controller;
 
 import com.yan.stockreview.dto.PlanView;
+import com.yan.stockreview.dto.TradePlanView;
 import com.yan.stockreview.entity.TradePlan;
 import com.yan.stockreview.service.TradePlanService;
 import java.util.List;
@@ -36,33 +37,33 @@ public class TradePlanController {
     }
 
     @PostMapping
-    public TradePlan save(@RequestBody TradePlan plan) {
-        return tradePlanService.save(plan);
+    public TradePlanView save(@RequestBody TradePlan plan) {
+        return TradePlanView.of(tradePlanService.save(plan));
     }
 
     @PutMapping("/{id}")
-    public TradePlan update(@PathVariable Long id, @RequestBody TradePlan plan) {
+    public TradePlanView update(@PathVariable Long id, @RequestBody TradePlan plan) {
         plan.setId(id);
-        return tradePlanService.save(plan);
+        return TradePlanView.of(tradePlanService.save(plan));
     }
 
     @PostMapping("/{id}/close")
-    public TradePlan close(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
+    public TradePlanView close(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
         String note = body == null ? null : body.get("note");
-        return tradePlanService.close(id, note);
+        return TradePlanView.of(tradePlanService.close(id, note));
     }
 
     /** 把一笔已录入的买入成交挂到这条计划上（完成「计划 → 成交」闭环） */
     @PostMapping("/{id}/attach-trade")
-    public TradePlan attachTrade(@PathVariable Long id, @RequestParam Long tradeId) {
-        return tradePlanService.attachTrade(id, tradeId);
+    public TradePlanView attachTrade(@PathVariable Long id, @RequestParam Long tradeId) {
+        return TradePlanView.of(tradePlanService.attachTrade(id, tradeId));
     }
 
     @PostMapping("/close-code")
-    public TradePlan closeByCode(@RequestParam String code,
-                                 @RequestBody(required = false) Map<String, String> body) {
+    public TradePlanView closeByCode(@RequestParam String code,
+                                     @RequestBody(required = false) Map<String, String> body) {
         String note = body == null ? null : body.get("note");
-        return tradePlanService.closeByCode(code, note);
+        return TradePlanView.of(tradePlanService.closeByCode(code, note));
     }
 
     @DeleteMapping("/{id}")

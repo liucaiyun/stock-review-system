@@ -16,6 +16,7 @@ import com.yan.stockreview.repository.TradePlanRepository;
 import com.yan.stockreview.repository.WatchStockRepository;
 import com.yan.stockreview.strategy.IndicatorEngine;
 import com.yan.stockreview.strategy.StopRules;
+import com.yan.stockreview.util.Decimals;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -24,11 +25,15 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class WatchlistService {
+
+    private static final Logger log = LoggerFactory.getLogger(WatchlistService.class);
 
     /** 个股默认纪律线幅度：-8% */
     public static final double DEFAULT_STOP_PCT = 8.0;
@@ -560,7 +565,8 @@ public class WatchlistService {
                 if (hit != null && hit.name() != null) {
                     name = hit.name();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.debug("按名称补全失败 code={}: {}", parsed.code(), ex.getMessage());
             }
             if (name.isEmpty()) {
                 try {
@@ -568,7 +574,8 @@ public class WatchlistService {
                     if (fetched != null) {
                         name = fetched;
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    log.debug("拉取名称失败 secid={}: {}", parsed.secid(), ex.getMessage());
                 }
             }
         }
@@ -591,7 +598,7 @@ public class WatchlistService {
             costPrice = costAmount / shares;
         }
         if (costAmount == null && shares != null && costPrice != null) {
-            costAmount = shares * costPrice;
+            costAmount = Decimals.mulMoney(shares, costPrice);
         }
         stock.setShares(shares);
         stock.setCostPrice(costPrice == null ? null : round4(costPrice));
@@ -636,15 +643,16 @@ public class WatchlistService {
                 row.setBoardPath(board.getPath());
                 row.setRegion(board.getRegion());
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("取板块归属失败 code={}: {}", s.getCode(), ex.getMessage());
         }
         if (s.getShares() != null && row.getPrice() != null) {
-            row.setMarketValue(round2(s.getShares() * row.getPrice()));
+            row.setMarketValue(Decimals.mulMoney(s.getShares(), row.getPrice()));
         }
         if (row.getMarketValue() != null && row.getCostAmount() != null) {
             row.setFloatPl(round2(row.getMarketValue() - row.getCostAmount()));
         } else if (s.getShares() != null && s.getCostPrice() != null && row.getPrice() != null) {
-            row.setFloatPl(round2((row.getPrice() - s.getCostPrice()) * s.getShares()));
+            row.setFloatPl(Decimals.mulMoney(row.getPrice() - s.getCostPrice(), s.getShares()));
         }
         if (row.getFloatPl() != null && row.getCostAmount() != null && row.getCostAmount() != 0) {
             row.setFloatPlPct(round2(row.getFloatPl() / row.getCostAmount() * 100));
@@ -673,7 +681,8 @@ public class WatchlistService {
             if (rs != null) {
                 row.setStrength(rs);
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("取相对强弱失败 code={}: {}", s.getCode(), ex.getMessage());
         }
         tradePlanRepository.findFirstByCodeAndStatusOrderByIdDesc(s.getCode(), "OPEN").ifPresent(plan -> {
             row.setPlanStop(plan.getStopPrice());
@@ -842,10 +851,10 @@ public class WatchlistService {
     }
 
     private static double round2(double v) {
-        return Math.round(v * 100) / 100.0;
+        return Decimals.round(v, Decimals.SCALE_MONEY);
     }
 
     private static double round4(double v) {
-        return Math.round(v * 10000) / 10000.0;
+        return Decimals.round(v, Decimals.SCALE_QTY);
     }
 }

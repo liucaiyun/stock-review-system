@@ -1,6 +1,6 @@
 package com.yan.stockreview.controller;
 
-import com.yan.stockreview.entity.EquitySnapshot;
+import com.yan.stockreview.dto.EquitySnapshotView;
 import com.yan.stockreview.service.EquityService;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -23,9 +23,9 @@ public class EquityController {
 
     /** 记一笔今日净值：totalAsset=账户总资产（含现金），cashFlow=当日出入金（正=入金，负=出金） */
     @PostMapping("/snapshot")
-    public EquitySnapshot snapshot(@RequestBody SnapshotRequest req) {
-        return equityService.snapshot(req == null ? null : req.totalAsset,
-                req == null ? null : req.cashFlow, req == null ? null : req.note);
+    public EquitySnapshotView snapshot(@RequestBody SnapshotRequest req) {
+        return EquitySnapshotView.of(equityService.snapshot(req == null ? null : req.totalAsset,
+                req == null ? null : req.cashFlow, req == null ? null : req.note));
     }
 
     /** 净值曲线（剔除出入金）+ 最大回撤 + 对比沪深300 + 超额/年化/夏普 */

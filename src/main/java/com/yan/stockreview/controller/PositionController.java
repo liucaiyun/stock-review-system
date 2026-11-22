@@ -2,7 +2,7 @@ package com.yan.stockreview.controller;
 
 import com.yan.stockreview.dto.PositionOverview;
 import com.yan.stockreview.dto.WatchSaveRequest;
-import com.yan.stockreview.entity.WatchStock;
+import com.yan.stockreview.dto.WatchStockView;
 import com.yan.stockreview.service.InventoryService;
 import com.yan.stockreview.service.RiskService;
 import com.yan.stockreview.service.WatchlistService;
@@ -69,16 +69,16 @@ public class PositionController {
     }
 
     @PostMapping
-    public WatchStock save(@RequestBody WatchSaveRequest body) {
+    public WatchStockView save(@RequestBody WatchSaveRequest body) {
         riskService.assertCanHold(body);
-        return watchlistService.upsertPosition(body);
+        return WatchStockView.of(watchlistService.upsertPosition(body));
     }
 
     @PutMapping("/{id}")
-    public WatchStock update(@PathVariable Long id, @RequestBody WatchSaveRequest body) {
+    public WatchStockView update(@PathVariable Long id, @RequestBody WatchSaveRequest body) {
         body.setId(id);
         riskService.assertCanHold(body);
-        return watchlistService.upsertPosition(body);
+        return WatchStockView.of(watchlistService.upsertPosition(body));
     }
 
     @DeleteMapping("/{id}")

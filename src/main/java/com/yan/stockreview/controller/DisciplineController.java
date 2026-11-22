@@ -1,6 +1,6 @@
 package com.yan.stockreview.controller;
 
-import com.yan.stockreview.entity.DisciplineEvent;
+import com.yan.stockreview.dto.DisciplineEventView;
 import com.yan.stockreview.service.DisciplineService;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +22,8 @@ public class DisciplineController {
     }
 
     @GetMapping("/events")
-    public List<DisciplineEvent> events() {
-        return disciplineService.list();
+    public List<DisciplineEventView> events() {
+        return disciplineService.list().stream().map(DisciplineEventView::of).toList();
     }
 
     @GetMapping("/summary")
@@ -45,8 +45,9 @@ public class DisciplineController {
 
     /** 处理事件：action = EXECUTED（执行了止损）/ IGNORED（选择硬抗） */
     @PostMapping("/{id}/resolve")
-    public DisciplineEvent resolve(@PathVariable Long id, @RequestBody ResolveRequest req) {
-        return disciplineService.resolve(id, req == null ? null : req.action, req == null ? null : req.note);
+    public DisciplineEventView resolve(@PathVariable Long id, @RequestBody ResolveRequest req) {
+        return DisciplineEventView.of(
+                disciplineService.resolve(id, req == null ? null : req.action, req == null ? null : req.note));
     }
 
     public static class ResolveRequest {

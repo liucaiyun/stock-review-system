@@ -7,6 +7,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import com.yan.stockreview.util.Decimals;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -18,6 +20,10 @@ public class TradeRecord {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** 乐观锁版本号：并发写入保护 */
+    @Version
+    private Long version;
 
     @Column(nullable = false)
     private LocalDate tradeDate;
@@ -52,12 +58,30 @@ public class TradeRecord {
             source = "MANUAL";
         }
         if (amount == null && shares != null && price != null) {
-            amount = shares * price;
+            amount = Decimals.mulMoney(shares, price);
         }
     }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof TradeRecord other)) {
+            return false;
+        }
+        return id != null && id.equals(other.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return getClass().hashCode();
+    }
     public LocalDate getTradeDate() { return tradeDate; }
     public void setTradeDate(LocalDate tradeDate) { this.tradeDate = tradeDate; }
     public String getCode() { return code; }

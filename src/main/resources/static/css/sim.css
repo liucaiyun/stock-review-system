@@ -1,0 +1,305 @@
+/* ============================================================
+   模拟盘补充样式
+   只写 app.css 里没有的部分，颜色/圆角/阴影全部复用已有 CSS 变量，
+   这样两套页面看起来是同一个系统，不割裂。
+   ============================================================ */
+
+body.sim { background: var(--bg); }
+
+/* ------------------------------ 登录页 ------------------------------ */
+.login-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(900px 400px at 50% -100px, #e6efff 0%, rgba(230, 239, 255, 0) 70%),
+    var(--bg);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  padding: 32px 30px 24px;
+}
+
+.login-brand { text-align: center; margin-bottom: 26px; }
+.login-brand .brand-mark { font-size: 34px; display: block; margin-bottom: 8px; }
+.login-brand h1 {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 6px;
+}
+.login-sub { font-size: 12.5px; color: var(--text3); }
+
+.login-card label {
+  display: block;
+  font-size: 12px;
+  color: var(--text2);
+  font-weight: 500;
+  margin: 14px 0 6px;
+}
+
+.login-card input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  color: var(--text);
+  background: var(--card);
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.login-card input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--ring);
+}
+
+.btn.block { width: 100%; margin-top: 22px; padding: 11px; font-size: 14px; }
+
+.login-err {
+  color: var(--red);
+  font-size: 12.5px;
+  min-height: 18px;
+  margin-top: 10px;
+  text-align: center;
+}
+
+.login-foot {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.login-foot code {
+  background: var(--fill);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text2);
+}
+
+.login-foot a { color: var(--primary); text-decoration: none; }
+.login-foot a:hover { text-decoration: underline; }
+
+/* ------------------------------ 顶部状态 ------------------------------ */
+.header-badges { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* app.css 没有 ghost 样式，这里补上（透明按钮，用于「退出」这类次要动作） */
+button.btn.ghost {
+  background: transparent;
+  color: var(--text3);
+  border-color: transparent;
+  box-shadow: none;
+}
+button.btn.ghost:hover {
+  background: var(--fill);
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+/* ------------------------------ 决策时间线 ------------------------------ */
+.timeline {
+  position: relative;
+  padding-left: 6px;
+}
+
+.timeline::before {
+  content: '';
+  position: absolute;
+  left: 62px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: linear-gradient(180deg, var(--border) 0%, var(--border) 100%);
+}
+
+.tl-item {
+  display: flex;
+  gap: 14px;
+  padding: 12px 0;
+  position: relative;
+}
+
+.tl-time {
+  width: 52px;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding-top: 1px;
+}
+
+.tl-time .sub { font-weight: 400; font-size: 10.5px; }
+
+.tl-body {
+  flex: 1;
+  min-width: 0;
+  background: var(--fill);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 11px 14px;
+  position: relative;
+}
+
+/* 时间轴上的圆点：用 ::before 挂在卡片左侧，颜色按动作区分 */
+.tl-body::before {
+  content: '';
+  position: absolute;
+  left: -21px;
+  top: 15px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text3);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.tl-buy .tl-body { background: #fffafa; border-color: #ffe0e0; }
+.tl-buy .tl-body::before { background: var(--red); }
+.tl-sell .tl-body { background: #f7fdfa; border-color: #d9f2e5; }
+.tl-sell .tl-body::before { background: var(--green); }
+.tl-hold .tl-body { background: var(--fill); }
+.tl-hold .tl-body::before { background: var(--text3); }
+.tl-skip .tl-body { background: #fbfbfc; opacity: 0.75; }
+.tl-skip .tl-body::before { background: var(--border-strong); }
+
+.tl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+
+.tl-basis {
+  font-size: 12px;
+  color: var(--text2);
+  line-height: 1.6;
+  margin-bottom: 3px;
+}
+
+.tl-reason {
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.65;
+  padding: 6px 10px;
+  background: var(--card);
+  border-radius: 6px;
+  border-left: 2px solid var(--primary);
+  margin-top: 6px;
+}
+
+/* ------------------------------ 交易规则清单 ------------------------------ */
+.rules-list { display: flex; flex-direction: column; gap: 1px; }
+
+.rule-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 2px;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+}
+
+.rule-row:last-child { border-bottom: none; }
+.rule-row span { color: var(--text3); flex-shrink: 0; }
+.rule-row b {
+  color: var(--text);
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------ 报告正文 ------------------------------ */
+.report-text { font-size: 13.5px; line-height: 1.85; color: var(--text); }
+.report-text h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 20px 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+.report-text h3:first-child { margin-top: 4px; }
+.report-text p { margin: 7px 0; color: var(--text2); }
+.report-text ul { margin: 8px 0 8px 20px; }
+.report-text li { margin: 4px 0; color: var(--text2); }
+.report-text b { color: var(--text); font-weight: 600; }
+
+.report-outlook {
+  margin-top: 18px;
+  padding: 14px 16px;
+  background: var(--primary-soft);
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--primary);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.report-outlook h3 { font-size: 13.5px; margin: 0 0 8px; border: none; padding: 0; color: var(--primary-dark); }
+.report-outlook p { margin: 5px 0; color: var(--text2); }
+.report-outlook ul { margin: 6px 0 6px 18px; }
+.report-outlook li { color: var(--text2); }
+
+/* ------------------------------ Toast（复用 app.css 若存在） ------------------------------ */
+#toastContainer {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.toast {
+  background: var(--text);
+  color: #fff;
+  padding: 10px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity .22s var(--ease), transform .22s var(--ease);
+  max-width: 520px;
+  text-align: center;
+}
+
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.ok { background: #067647; }
+.toast.warn { background: #a15c00; }
+.toast.bad { background: #c02626; }
+
+/* ------------------------------ 响应式 ------------------------------ */
+@media (max-width: 720px) {
+  .timeline::before { left: 46px; }
+  .tl-time { width: 38px; font-size: 12px; }
+  .tl-body::before { left: -19px; }
+  .header-badges { width: 100%; margin-left: 0; }
+}

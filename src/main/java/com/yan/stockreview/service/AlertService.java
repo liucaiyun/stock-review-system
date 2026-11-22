@@ -8,11 +8,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /** 到价提醒汇总：持仓破纪律线、计划触及止损/目标/超期、待处理纪律事件 */
 @Service
 public class AlertService {
+
+    private static final Logger log = LoggerFactory.getLogger(AlertService.class);
 
     private final WatchlistService watchlistService;
     private final TradePlanService tradePlanService;
@@ -40,7 +44,8 @@ public class AlertService {
                             "position", "bad"));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.warn("提醒：破纪律线检查失败（本次可能漏报）：{}", ex.getMessage());
         }
         // 2. 计划触及止损/目标/超期
         try {
@@ -57,7 +62,8 @@ public class AlertService {
                             name + " 已超过计划持有天数（" + p.getHeldDays() + "/" + p.getHoldDays() + " 天）", "plans", "warn"));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.warn("提醒：交易计划检查失败（本次可能漏报）：{}", ex.getMessage());
         }
         // 3. 待处理的纪律事件（破线后还没决定执行还是硬抗）
         try {
@@ -67,7 +73,8 @@ public class AlertService {
                         name + " 破线事件待处理（" + ev.getTriggerDate() + " 破线），请决定执行止损或标记硬抗",
                         "position", "warn"));
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.warn("提醒：待处理纪律事件检查失败（本次可能漏报）：{}", ex.getMessage());
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("count", items.size());

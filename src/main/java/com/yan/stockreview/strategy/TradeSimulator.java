@@ -27,6 +27,8 @@ import java.util.TreeMap;
  *   <li><b>跟踪</b>：收盘涨到 {@value #TRAIL_AT_R}R 以上，止损改为「收盘 − {@value #STOP_ATR}×ATR」并只升不降；</li>
  *   <li><b>时间止损</b>：最长持有 {@value #MAX_HOLD_DAYS} 个交易日，到时按收盘价出；</li>
  *   <li><b>策略卖点</b>：出现卖点信号 → 次日开盘出；</li>
+ *   <li><b>跌停/停牌</b>：想卖的那天若跌停封死（全天无振幅且跌幅 ≥ {@value #LIMIT_DOWN_GAP}）或停牌（成交量 0），
+ *       当天卖不掉，顺延到下一个可交易日按<b>开盘价</b>成交（比假设能卖更保守）；停牌日也不能买入；</li>
  *   <li><b>数据末尾</b>：还没出场就按最后一根收盘平掉，出场原因记「末端」。</li>
  * </ol>
  *
@@ -48,6 +50,9 @@ public final class TradeSimulator {
     public static final int ATR_PERIOD = 14;
     /** 少于这个交易数只能当参考 */
     public static final int MIN_TRADES = 30;
+
+    /** 跌停判定缺口（与 {@link StrategyEngine#LIMIT_UP_GAP} 对称；ETF/ST/20cm 的涨跌幅差异此处不细分） */
+    public static final double LIMIT_DOWN_GAP = 0.095;
 
     private TradeSimulator() {}
 
@@ -121,6 +126,10 @@ public final class TradeSimulator {
                 i++; // 开盘涨停，买不到
                 continue;
             }
+            if (!(bars.get(entryIdx).volume() > 0)) {
+                i++; // 停牌无法买入
+                continue;
+            }
             double entry = TradeCost.buyPrice(openPx);
             double risk = p.stopAtr() * atrAtEntry;
             if (!(risk > 0)) {
@@ -180,6 +189,13 @@ public final class TradeSimulator {
                 exitRaw = bars.get(exitIdx).close();
                 reason = "末端";
             }
+            // 跌停封死/停牌当天卖不掉 → 顺延到下一个可交易日按开盘价成交
+            int sellIdx = postponeExit(bars, exitIdx);
+            if (sellIdx != exitIdx) {
+                exitIdx = sellIdx;
+                exitRaw = bars.get(sellIdx).open();
+                reason = reason + "·封板延后";
+            }
             if (!(exitRaw > 0)) {
                 i = exitIdx + 1;
                 continue;
@@ -204,6 +220,30 @@ public final class TradeSimulator {
             i = exitIdx + 1; // 一次只持一笔：平仓之后才接受下一个买点
         }
         return out;
+    }
+
+    /** 当天是否无法卖出：停牌（成交量 0）或跌停封死（全天无振幅且跌幅 ≥ {@value #LIMIT_DOWN_GAP}）。 */
+    private static boolean notTradable(List<KlineBar> bars, int d) {
+        if (d < 0 || d >= bars.size()) {
+            return true;
+        }
+        KlineBar b = bars.get(d);
+        if (!(b.volume() > 0)) {
+            return true;
+        }
+        double prevClose = d > 0 ? bars.get(d - 1).close() : 0;
+        boolean locked = b.high() <= b.low() + 1e-9;
+        boolean atLimitDown = prevClose > 0 && b.close() <= prevClose * (1 - LIMIT_DOWN_GAP) + 1e-9;
+        return locked && atLimitDown;
+    }
+
+    /** 卖不掉就顺延到下一个可交易日；没找到就停在最后一根。 */
+    private static int postponeExit(List<KlineBar> bars, int d) {
+        int k = d;
+        while (k < bars.size() - 1 && notTradable(bars, k)) {
+            k++;
+        }
+        return k;
     }
 
     private static Double benchReturn(TreeMap<String, Double> bench, String fromDate, String toDate) {

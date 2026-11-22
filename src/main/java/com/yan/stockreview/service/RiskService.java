@@ -1,5 +1,6 @@
 package com.yan.stockreview.service;
 
+import com.yan.stockreview.dto.BoardProfile;
 import com.yan.stockreview.dto.KlineBar;
 import com.yan.stockreview.dto.PositionOverview;
 import com.yan.stockreview.dto.PositionRow;
@@ -16,6 +17,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.yan.stockreview.util.Decimals;
 import org.springframework.stereotype.Service;
 
 /**
@@ -256,7 +258,7 @@ public class RiskService {
     }
 
     /**
-     * 录入拦截：超持仓只数 / 单票仓位 / 总仓位 / 单笔 ATR 风险上限时抛 IllegalStateException（文案含「超过上限」→ 409）。
+     * 录入拦截：超持仓只数 / 单票仓位 / 行业集中度 / 总仓位 / 单笔 ATR 风险上限时抛 IllegalStateException（文案含「超过上限」→ 409）。
      * 没有现价或总资金时跳过占比类检查，避免误拦。force=true 跳过。
      */
     public void assertCanHold(WatchSaveRequest req) {
@@ -324,6 +326,31 @@ public class RiskService {
             throw new IllegalStateException("超过上限：总仓位约 " + round2(investedPct)
                     + "%，上限 " + lim.maxInvestedPct() + "%");
         }
+        // 行业集中度硬拦截（best-effort：拿不到行业分类就不拦，避免误伤）
+        String newSector = sectorOf(code, secid, true);
+        if (newSector != null) {
+            double sectorMv = thisMv;
+            for (WatchStock s : holdings) {
+                if (code.equals(s.getCode())) {
+                    continue;
+                }
+                String sec = sectorOf(s.getCode(), s.getSecid(), false);
+                if (sec == null || !sec.equals(newSector)) {
+                    continue;
+                }
+                Double p = lastPrice(s.getSecid());
+                if (p != null && p > 0 && s.getShares() != null) {
+                    sectorMv += s.getShares() * p;
+                } else if (s.getCostAmount() != null) {
+                    sectorMv += s.getCostAmount();
+                }
+            }
+            double sectorPct = sectorMv / capital * 100;
+            if (sectorPct > lim.maxSectorPct()) {
+                throw new IllegalStateException("超过上限：行业「" + newSector + "」将占资金约 "
+                        + round2(sectorPct) + "%，上限 " + lim.maxSectorPct() + "%");
+            }
+        }
         Double atr = atrPeek(secid);
         if (atr != null && atr > 0) {
             double riskPct = shares * STOP_ATR * atr / capital * 100;
@@ -331,6 +358,31 @@ public class RiskService {
                 throw new IllegalStateException("超过上限：该票单笔风险约 " + round2(riskPct)
                         + "%（股数×2×ATR），上限 " + lim.maxRiskPct() + "%");
             }
+        }
+    }
+
+    /** 行业一级名（东财行业）。拿不到就返回 null，调用方据此跳过行业检查，避免误拦。 */
+    private String sectorOf(String code, String secid, boolean allowLiveFetch) {
+        try {
+            BoardProfile board = quoteClient.peekBoard(code);
+            if (board == null && allowLiveFetch && secid != null && !secid.isBlank()) {
+                board = quoteClient.fetchBoardProfile(code, null, secid);
+            }
+            if (board == null) {
+                return null;
+            }
+            List<String> levels = board.getEmIndustry();
+            if (levels != null) {
+                for (String l : levels) {
+                    if (l != null && !l.isBlank()) {
+                        return l.trim();
+                    }
+                }
+            }
+            String in = board.getIndustryName();
+            return (in == null || in.isBlank()) ? null : in.trim();
+        } catch (Exception ex) {
+            return null;
         }
     }
 
@@ -421,6 +473,6 @@ public class RiskService {
     }
 
     private static double round2(double v) {
-        return Math.round(v * 100) / 100.0;
+        return Decimals.round(v, Decimals.SCALE_MONEY);
     }
 }

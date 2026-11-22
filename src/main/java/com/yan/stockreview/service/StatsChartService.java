@@ -3,6 +3,8 @@ package com.yan.stockreview.service;
 import com.yan.stockreview.entity.DailyReview;
 import com.yan.stockreview.entity.TradeRecord;
 import com.yan.stockreview.strategy.LotLedger;
+import com.yan.stockreview.util.Decimals;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,26 +32,26 @@ public class StatsChartService {
 
     public Map<String, Object> charts() {
         List<TradeRecord> trades = tradeService.list();
-        Map<String, Double> monthlyBuy = new TreeMap<>();
-        Map<String, Double> monthlySell = new TreeMap<>();
+        Map<String, BigDecimal> monthlyBuy = new TreeMap<>();
+        Map<String, BigDecimal> monthlySell = new TreeMap<>();
         Map<String, Integer> dirCount = new LinkedHashMap<>();
         dirCount.put("buy", 0);
         dirCount.put("sell", 0);
-        double buyAmt = 0;
-        double sellAmt = 0;
+        BigDecimal buyAmt = BigDecimal.ZERO;
+        BigDecimal sellAmt = BigDecimal.ZERO;
         for (TradeRecord t : trades) {
             if (t.getTradeDate() == null) {
                 continue;
             }
             String month = t.getTradeDate().withDayOfMonth(1).toString().substring(0, 7);
-            double amt = t.getAmount() == null ? 0 : t.getAmount();
+            BigDecimal amt = t.getAmount() == null ? BigDecimal.ZERO : BigDecimal.valueOf(t.getAmount());
             if ("buy".equals(t.getDirection())) {
-                monthlyBuy.merge(month, amt, Double::sum);
-                buyAmt += amt;
+                monthlyBuy.merge(month, amt, BigDecimal::add);
+                buyAmt = buyAmt.add(amt);
                 dirCount.merge("buy", 1, Integer::sum);
             } else {
-                monthlySell.merge(month, amt, Double::sum);
-                sellAmt += amt;
+                monthlySell.merge(month, amt, BigDecimal::add);
+                sellAmt = sellAmt.add(amt);
                 dirCount.merge("sell", 1, Integer::sum);
             }
         }
@@ -82,21 +84,21 @@ public class StatsChartService {
         Map<String, LotLedger.CodeState> ledger = LotLedger.replay(fills);
         List<Map<String, Object>> stockStats = new ArrayList<>();
         for (Map.Entry<String, List<TradeRecord>> e : byCode.entrySet()) {
-            double cost = 0;
-            double income = 0;
+            BigDecimal cost = BigDecimal.ZERO;
+            BigDecimal income = BigDecimal.ZERO;
             String name = e.getValue().get(0).getName();
             for (TradeRecord t : e.getValue()) {
-                double amt = t.getAmount() == null ? 0 : t.getAmount();
-                if ("buy".equals(t.getDirection())) cost += amt;
-                else income += amt;
+                BigDecimal amt = t.getAmount() == null ? BigDecimal.ZERO : BigDecimal.valueOf(t.getAmount());
+                if ("buy".equals(t.getDirection())) cost = cost.add(amt);
+                else income = income.add(amt);
             }
             LotLedger.CodeState st = ledger.get(e.getKey());
             double realized = st == null ? 0 : st.realized();
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("code", e.getKey());
             row.put("name", name);
-            row.put("buyAmount", round(cost));
-            row.put("sellAmount", round(income));
+            row.put("buyAmount", Decimals.toDouble(cost, Decimals.SCALE_MONEY));
+            row.put("sellAmount", Decimals.toDouble(income, Decimals.SCALE_MONEY));
             row.put("realized", round(realized));
             row.put("remainingShares", st == null ? 0 : st.remainingShares());
             row.put("remainingCost", st == null ? 0 : st.remainingCost());
@@ -137,8 +139,8 @@ public class StatsChartService {
 
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("tradeCount", trades.size());
-        map.put("buyAmount", round(buyAmt));
-        map.put("sellAmount", round(sellAmt));
+        map.put("buyAmount", Decimals.toDouble(buyAmt, Decimals.SCALE_MONEY));
+        map.put("sellAmount", Decimals.toDouble(sellAmt, Decimals.SCALE_MONEY));
         map.put("dirCount", dirCount);
         map.put("months", mergeMonths(monthlyBuy, monthlySell));
         map.put("stockStats", stockStats.size() > 12 ? new ArrayList<>(stockStats.subList(0, 12)) : stockStats);
@@ -161,7 +163,7 @@ public class StatsChartService {
         return map;
     }
 
-    private List<Map<String, Object>> mergeMonths(Map<String, Double> buy, Map<String, Double> sell) {
+    private List<Map<String, Object>> mergeMonths(Map<String, BigDecimal> buy, Map<String, BigDecimal> sell) {
         TreeMap<String, Void> months = new TreeMap<>();
         buy.keySet().forEach(m -> months.put(m, null));
         sell.keySet().forEach(m -> months.put(m, null));
@@ -169,14 +171,14 @@ public class StatsChartService {
         for (String m : months.keySet()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("month", m);
-            row.put("buy", round(buy.getOrDefault(m, 0.0)));
-            row.put("sell", round(sell.getOrDefault(m, 0.0)));
+            row.put("buy", Decimals.toDouble(buy.getOrDefault(m, BigDecimal.ZERO), Decimals.SCALE_MONEY));
+            row.put("sell", Decimals.toDouble(sell.getOrDefault(m, BigDecimal.ZERO), Decimals.SCALE_MONEY));
             list.add(row);
         }
         return list;
     }
 
     private static double round(double v) {
-        return Math.round(v * 100) / 100.0;
+        return Decimals.round(v, Decimals.SCALE_MONEY);
     }
 }

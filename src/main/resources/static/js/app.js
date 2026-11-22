@@ -9,6 +9,23 @@ let watchCache = [];
 let tradeCache = [];
 let positionCache = [];
 let strategyCatalog = [];
+/* 请求序号：乱序返回的旧响应不能覆盖新结果 */
+let analyzeSeq = 0;
+/* 前后端共享阈值：默认值与后端 /api/meta/constants 一致，加载失败时用默认兜底 */
+const APP_CONST = {
+  divergenceAmpPct: 8, divergenceBodyPct: 2, limitUpGapPct: 9.5,
+  minSamples: 30, rsiOversold: 30, rsiOverbought: 70, volumeMultiple: 1.5,
+  baselineEveryDays: 3, defaultStopPct: 8, defaultStopPctEtf: 12
+};
+let constantsLoaded = false;
+async function loadConstants() {
+  if (constantsLoaded) return;
+  try {
+    const c = await getJSON('/api/meta/constants', 8000);
+    if (c) Object.assign(APP_CONST, c);
+  } catch (e) { /* 用默认值兜底 */ }
+  constantsLoaded = true;
+}
 let watchViewMode = (function () {
   try { return localStorage.getItem('sr.watchView') || 'tree'; } catch (e) { return 'tree'; }
 })();
@@ -18,9 +35,15 @@ let planCache = [];
 let planFilter = 'OPEN';
 
 async function show(id) {
+  await loadConstants();
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === id));
   document.getElementById(id).classList.add('active');
+  try {
+    localStorage.setItem('sr.page', id);
+    history.replaceState(null, '', '#' + id);
+  } catch (e) { /* 隐私模式等场景忽略 */ }
+  window.scrollTo(0, 0);
   if (id === 'today') loadToday();
   if (id === 'watch') loadWatch();
   if (id === 'position') { loadPositions(); loadDiscipline(); loadRisk(false); }
@@ -30,6 +53,18 @@ async function show(id) {
   if (id === 'trades') { loadTrades(); loadExecution(); }
   pollAlerts();
   setTimeout(() => Object.values(chartPool || {}).forEach(c => c && c.resize()), 80);
+}
+
+/** 启动页：优先 URL hash，其次上次停留页，最后今日复盘 */
+function initialPage() {
+  const known = Array.from(document.querySelectorAll('.page')).map(p => p.id);
+  try {
+    const hash = (location.hash || '').replace('#', '');
+    if (hash && known.includes(hash)) return hash;
+    const saved = localStorage.getItem('sr.page');
+    if (saved && known.includes(saved)) return saved;
+  } catch (e) { /* ignore */ }
+  return 'today';
 }
 
 if (!window.__alertPoll) {
@@ -87,26 +122,26 @@ async function loadToday() {
     lastIndices = Array.isArray(indices) ? indices : (indices && indices.data) || [];
     box.innerHTML = (lastIndices.map(idx => indexCard(idx)).join('')) || '<div class="empty">指数行情暂不可用</div>';
   }).catch(e => {
-    box.innerHTML = '<div class="empty">指数加载失败：' + e.message + '</div>';
+    box.innerHTML = '<div class="empty">指数加载失败：' + escHtml(e.message) + '</div>';
   });
   const digTask = getJSON('/api/today/digest', 15000).then(digest => {
     lastDigest = digest;
     if (digestBox) digestBox.innerHTML = renderTodayDigest(digest);
   }).catch(e => {
-    if (digestBox) digestBox.innerHTML = '<div class="empty">' + e.message + '</div>';
+    if (digestBox) digestBox.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   });
   const sigTask = getJSON('/api/strategy/watchlist-signals', 15000).then(sigs => {
     document.getElementById('todaySignals').innerHTML = renderTodaySignals(sigs);
     renderRsBox(sigs);
   }).catch(e => {
-    document.getElementById('todaySignals').innerHTML = '<div class="empty">' + e.message + '</div>';
+    document.getElementById('todaySignals').innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
     renderRsBox([]);
   });
   const rvTask = getJSON('/api/reviews?date=' + date, 8000).then(fillReview).catch(e => toast(e.message, 'error'));
   const envTask = getJSON('/api/today/environment', 12000).then(env => {
     if (envBox) envBox.innerHTML = renderEnvironment(env);
   }).catch(e => {
-    if (envBox) envBox.innerHTML = '<div class="empty">环境汇总失败：' + e.message + '</div>';
+    if (envBox) envBox.innerHTML = '<div class="empty">环境汇总失败：' + escHtml(e.message) + '</div>';
   });
   await Promise.all([idxTask, digTask, sigTask, rvTask, envTask]);
 }
@@ -115,16 +150,36 @@ function renderEnvironment(d) {
   if (!d || d.ok === false) {
     return '<div class="empty">' + escHtml((d && d.error) || '日K还没拉到，稍后刷新') + '</div>';
   }
-  const trendCls = d.trend === 'BULL' ? 'up' : (d.trend === 'BEAR' ? 'down' : '');
-  const volCls = d.vol === 'HIGH' ? 'down' : '';
+  const trendCls = d.trend === 'BULL' ? 'up' : (d.trend === 'BEAR' ? 'down' : (d.trend === 'PULLBACK' ? 'down' : ''));
+  // 波动放大是风险，不是「跌」，用警示色而不是绿色
+  const volCls = d.vol === 'HIGH' ? 'warn' : (d.vol === 'LOW' ? 'muted' : '');
+  const fresh = d.freshness || {};
+  const style = d.style || {};
+  const volTip = d.atrPct != null
+    ? 'ATR ' + fmt(d.atrPct, 2) + '% / 中位 ' + fmt(d.atrPctMedian, 2) + '%'
+      + (d.atrPctile != null ? ' · 分位 ' + fmt(d.atrPctile, 0) + '%' : '')
+    : '波动';
+  const volRatioTip = d.volumeRatio5 != null
+    ? '5日量 ' + fmt(d.volumeRatio5, 2) + '× 前20日'
+    : (d.volumeRatio != null ? '今日量 ' + fmt(d.volumeRatio, 2) + '×' : '量能');
+  const staleBanner = fresh.stale
+    ? '<div class="alert warn env-stale">' + escHtml(fresh.note || '行情不是最新的')
+      + '　<a onclick="loadToday()">重新拉取</a></div>'
+    : (d.intraday
+      ? '<div class="alert info env-stale">盘中数据：今日成交量按已交易时间（'
+        + fmt((d.sessionProgress || 0) * 100, 0) + '%）折算成全天，收盘后会换成真实值。</div>'
+      : '');
   return ''
+    + staleBanner
     + '<div class="env-kpis">'
     + envKpi(signPct(d.pct5), '5日', pctCls(d.pct5))
     + envKpi(signPct(d.pct20), '20日', pctCls(d.pct20))
     + envKpi(signPct(d.pct60), '60日', pctCls(d.pct60))
     + envKpi(signPct(d.distMa20Pct), '距MA20', pctCls(d.distMa20Pct))
+    + envKpi(signPct(d.distMa60Pct), '距MA60', pctCls(d.distMa60Pct))
     + envKpi(d.trendLabel || '-', '趋势环境', trendCls)
-    + envKpi(d.volLabel || '-', '波动', volCls)
+    + envKpi(d.volLabel || '-', '波动', volCls, volTip)
+    + envKpi(d.volumeLabel || '-', '量能', volumeCls(d.volume), volRatioTip)
     + '</div>'
     + '<div class="env-summary">'
     + '<div class="digest-line"><b>' + escHtml(d.index || '沪深300') + '</b>　'
@@ -132,15 +187,66 @@ function renderEnvironment(d) {
     + (d.ma20 != null ? '　MA20 ' + fmt(d.ma20, 2) : '')
     + (d.ma60 != null ? '　MA60 ' + fmt(d.ma60, 2) : '')
     + '　' + escHtml(d.volumeLabel || '')
-    + (d.volumeRatio != null ? '（量比 ' + d.volumeRatio + '）' : '')
+    + (d.volumeRatio5 != null ? '（5日量比 ' + fmt(d.volumeRatio5, 2) + '）' : '')
+    + (d.bars ? '　样本 ' + d.bars + ' 根' : '')
     + '</div>'
-    + (d.styleNote ? '<div class="digest-line"><b>风格</b>　' + escHtml(d.styleNote) + '</div>' : '')
+    + (d.trendNote ? '<div class="digest-line"><b>趋势</b>　' + escHtml(d.trendNote) + '</div>' : '')
+    + renderStyleBlock(d.indices, style)
+    + (Array.isArray(d.reasons) && d.reasons.length
+      ? '<div class="env-reasons"><b>判断依据</b><ul>'
+        + d.reasons.map(r => '<li>' + escHtml(r) + '</li>').join('') + '</ul></div>'
+      : '')
     + '<div class="digest-line">' + escHtml(d.summary || '') + '</div>'
     + '</div>';
 }
 
-function envKpi(v, l, cls) {
-  return '<div class="kpi"><div class="v ' + (cls || '') + '">' + v + '</div><div class="l">' + l + '</div></div>';
+function volumeCls(v) {
+  if (v === 'HEAVY') return 'warn';
+  if (v === 'LIGHT') return 'muted';
+  return '';
+}
+
+function renderStyleBlock(list, style) {
+  const rows = (list || []);
+  if (!rows.length) return '';
+  const ok = rows.filter(r => r && r.ok);
+  let head = '';
+  if (style && (style.sizeDiff != null || style.growthDiff != null)) {
+    head = '<div class="env-style-head"><b>风格</b>'
+      + (style.label ? '<span class="tag hold">' + escHtml(style.label) + '</span>' : '')
+      + '<span class="hint" style="margin:0">'
+      + '大盘/小盘 = 沪深300 − 中证500 = ' + (style.sizeDiff == null ? '—' : fmt(style.sizeDiff, 2) + ' pct')
+      + '　·　成长/价值 = 创业板指 − 上证50 = ' + (style.growthDiff == null ? '—' : fmt(style.growthDiff, 2) + ' pct')
+      + '　·　超过 ±' + fmt(style.threshold, 1) + ' pct 才算切换'
+      + '</span></div>';
+  }
+  const body = rows.map(r => {
+    if (!r || !r.ok) {
+      return '<tr><td class="muted">' + escHtml((r && r.name) || '-') + '</td>'
+        + '<td colspan="5" class="hint" style="margin:0">' + escHtml((r && r.note) || '日K未就绪') + '</td></tr>';
+    }
+    return '<tr><td>' + escHtml(r.name) + '</td>'
+      + '<td class="' + pctCls(r.pct5) + '">' + signPct(r.pct5) + '</td>'
+      + '<td class="' + pctCls(r.pct20) + '">' + signPct(r.pct20) + '</td>'
+      + '<td class="' + pctCls(r.pct60) + '">' + signPct(r.pct60) + '</td>'
+      + '<td class="' + pctCls(r.distMa20Pct) + '">' + signPct(r.distMa20Pct) + '</td>'
+      + '<td>' + escHtml(r.trendLabel || '-') + '</td></tr>';
+  }).join('');
+  return '<div class="env-style">' + head
+    + '<div class="table-wrap" style="max-height:none"><table class="compact">'
+    + '<thead><tr><th>指数</th><th>5日</th><th>20日</th><th>60日</th><th>距MA20</th><th>趋势</th></tr></thead>'
+    + '<tbody>' + body + '</tbody></table></div>'
+    + (ok.length < rows.length
+      ? '<div class="hint">部分指数日K还在后台补拉，稍后刷新本页即可。</div>' : '')
+    + '</div>';
+}
+
+function envKpi(v, l, cls, tip) {
+  return '<div class="kpi' + (tip ? ' has-tip' : '') + '"' + (tip ? ' title="' + escHtml(tip) + '"' : '') + '>'
+    + '<div class="v ' + (cls || '') + '">' + v + '</div>'
+    + '<div class="l">' + l + '</div>'
+    + (tip ? '<div class="sub kpi-tip">' + escHtml(tip) + '</div>' : '')
+    + '</div>';
 }
 
 function sceneNames(list) {
@@ -200,7 +306,7 @@ function appendDigestToReview() {
 
 function indexCard(idx) {
   const cls = pctCls(idx.pctChange);
-  return '<div class="kpi"><div class="n">' + (idx.name || idx.code) + '</div>'
+  return '<div class="kpi"><div class="n">' + escHtml(idx.name || idx.code) + '</div>'
     + '<div class="v ' + cls + '">' + fmt(idx.price, 2) + '</div>'
     + '<div class="l ' + cls + '">' + signPct(idx.pctChange) + '</div></div>';
 }
@@ -213,10 +319,10 @@ function renderTodaySignals(list) {
     + list.map(r => {
       const cls = pctCls(r.pctChange);
       const sig = (r.signals || []).map(s =>
-        '<span class="sig-pill tag ' + signalCls(s.action) + '">' + s.strategyName + signalLabel(s.action) + '</span>'
+        '<span class="sig-pill tag ' + signalCls(s.action) + '">' + escHtml(s.strategyName) + signalLabel(s.action) + '</span>'
       ).join('') || '-';
-      const divTag = r.divergence ? ' <span class="tag watch" title="振幅>8%且实体<2%，纪律不建仓">分歧日</span>' : '';
-      return '<tr><td><a onclick="openStrategy(\'' + r.code + '\')">' + r.code + '</a></td><td>' + (r.name || '') + divTag + '</td>'
+      const divTag = r.divergence ? ' <span class="tag watch" title="振幅>' + APP_CONST.divergenceAmpPct + '%且实体<' + APP_CONST.divergenceBodyPct + '%，纪律不建仓">分歧日</span>' : '';
+      return '<tr><td><a onclick="openStrategy(\'' + r.code + '\')">' + r.code + '</a></td><td>' + escHtml(r.name || '') + divTag + '</td>'
         + '<td>' + renderBoardPath(r.boardPath, r.region) + '</td>'
         + '<td>' + fmt(r.close, 3) + '</td><td class="' + cls + '">' + signPct(r.pctChange) + '</td>'
         + '<td class="cmp-cell">' + renderRsCell(r.strength) + '</td>'
@@ -264,7 +370,7 @@ function renderRsBox(list) {
     + rows.map(r => {
       const s = r.strength;
       return '<tr><td><a onclick="openStrategy(\'' + r.code + '\')">' + r.code + '</a></td>'
-        + '<td>' + (r.name || '') + '</td>'
+        + '<td>' + escHtml(r.name || '') + '</td>'
         + '<td>' + escHtml(s.boardName || s.boardPath || '-') + '</td>'
         + '<td class="' + pctCls(s.stockPct1d) + '">' + signPct(s.stockPct1d) + '</td>'
         + '<td class="' + pctCls(s.boardPct1d) + '">' + signPct(s.boardPct1d) + '</td>'
@@ -302,7 +408,7 @@ function renderReviewItems() {
     return;
   }
   body.innerHTML = reviewItems.map((it, i) =>
-    '<tr><td>' + it.code + '</td><td>' + (it.name || '') + '</td><td>' + conLabel(it.conclusion) + '</td>'
+    '<tr><td>' + it.code + '</td><td>' + escHtml(it.name || '') + '</td><td>' + conLabel(it.conclusion) + '</td>'
     + '<td>' + (it.note || '') + '</td><td><a class="danger" onclick="removeReviewItem(' + i + ')">删</a></td></tr>'
   ).join('');
 }
@@ -481,8 +587,8 @@ async function loadWatch() {
     }).catch(() => {});
   } catch (e) {
     if (seq !== watchLoadSeq) return;
-    body.innerHTML = '<tr><td colspan="10" class="empty">' + e.message + '</td></tr>';
-    if (treeWrap) treeWrap.innerHTML = '<div class="empty">' + e.message + '</div>';
+    body.innerHTML = '<tr><td colspan="10" class="empty">' + escHtml(e.message) + '</td></tr>';
+    if (treeWrap) treeWrap.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   }
 }
 
@@ -657,6 +763,7 @@ async function analyzeStock(asOf, replayOnly) {
   if (!code) { toast('请输入股票', 'warn'); return; }
   const ids = selectedStrategyIds();
   if (!ids.length) { toast('请至少勾选一个策略', 'warn'); return; }
+  const seq = ++analyzeSeq;
   const box = document.getElementById('stResult');
   const status = document.getElementById('replayStatus');
   if (!replayOnly) {
@@ -670,6 +777,7 @@ async function analyzeStock(asOf, replayOnly) {
       + '&limit=' + limit + '&strategies=' + encodeURIComponent(ids.join(','));
     if (asOf) url += '&asOf=' + encodeURIComponent(asOf);
     const data = await getJSON(url);
+    if (seq !== analyzeSeq) return; // 期间又发了新请求，丢弃这个旧响应
     currentAnalyze = data;
     if (!replayOnly || !replayDates.length) {
       replayDates = data.allDates && data.allDates.length ? data.allDates.slice() : (data.klines || []).map(k => k.date);
@@ -683,11 +791,12 @@ async function analyzeStock(asOf, replayOnly) {
     renderKlineChart('klineChart', data);
     syncReplaySlider();
   } catch (e) {
+    if (seq !== analyzeSeq) return;
     if (replayOnly) {
       toast(e.message, 'error');
       if (status) status.textContent = e.message;
     } else {
-      box.innerHTML = '<div class="card"><div class="empty" style="color:var(--red)">' + e.message + '</div></div>';
+      box.innerHTML = '<div class="card"><div class="empty" style="color:var(--red)">' + escHtml(e.message) + '</div></div>';
     }
   }
 }
@@ -790,7 +899,7 @@ function renderAnalyze(d) {
   const divInfo = d.divergence || {};
   const divAlert = divInfo.today
     ? '<div class="alert bad"><b>⚠️ 今天是分歧日</b>　振幅 ' + (divInfo.amplitude == null ? '-' : divInfo.amplitude)
-      + '%、实体 ' + (divInfo.body == null ? '-' : divInfo.body) + '%（振幅>8% 且实体<2%）。按纪律：不追、不建仓。</div>'
+      + '%、实体 ' + (divInfo.body == null ? '-' : divInfo.body) + '%（振幅>' + APP_CONST.divergenceAmpPct + '% 且实体<' + APP_CONST.divergenceBodyPct + '%）。按纪律：不追、不建仓。</div>'
     : '';
 
   const latest = (d.latestSignals || []).map(s =>
@@ -835,7 +944,7 @@ function renderAnalyze(d) {
     + (ov.targetPrice != null ? '目标 ' + fmt(ov.targetPrice, 3) + '　' : '')
     + (ov.prevHigh != null ? '前高 ' + fmt(ov.prevHigh, 3) + (ov.prevHighDate ? '（' + ov.prevHighDate + '）' : '') + '　' : '')
     + (ov.prevLow != null ? '前低 ' + fmt(ov.prevLow, 3) + (ov.prevLowDate ? '（' + ov.prevLowDate + '）' : '') : '')
-    + '。前高前低取近 20 日（不含当天）。灰色 × 是分歧日（振幅>8% 且实体<2%），纪律上分歧日不建仓。副图柱子是成交量，黄线 5 日均量、蓝线 20 日均量；放量突破用的是「大于 20 日均量 1.5 倍」。' + tradeHint;
+    + '。前高前低取近 20 日（不含当天）。灰色 × 是分歧日（振幅>' + APP_CONST.divergenceAmpPct + '% 且实体<' + APP_CONST.divergenceBodyPct + '%），纪律上分歧日不建仓。副图柱子是成交量，黄线 5 日均量、蓝线 20 日均量；放量突破用的是「大于 20 日均量 ' + APP_CONST.volumeMultiple + ' 倍」。' + tradeHint;
   const replayBar = dates.length > minIdx
     ? '<div class="replay-bar">'
       + '<button type="button" class="btn secondary sm" onclick="stepReplay(-1)">前一天</button>'
@@ -903,6 +1012,23 @@ function tradeCard(d) {
       + '<td class="sub-count">' + escHtml(mixText(t.exitMix)) + '</td></tr>';
   }).join('');
 
+  const b = (d.baseline && d.baseline.stats) ? d.baseline : null;
+  const baselineRow = (b && b.stats.trades)
+    ? ('<tr style="background:rgba(120,120,120,.08)"><td>无条件基线'
+        + ' <span class="sub-count" title="不挑信号，每 ' + (b.everyDays || 3) + ' 个交易日一个买点，出场规则与上面完全相同">对照</span></td>'
+        + '<td>' + b.stats.trades + '</td>'
+        + '<td>' + (b.stats.winRate == null ? '-' : b.stats.winRate + '%') + '</td>'
+        + rCell(b.stats.expectancyR, true)
+        + rCell(b.stats.avgWinR, false)
+        + rCell(b.stats.avgLossR, false)
+        + '<td>' + (b.stats.profitFactor == null ? '-' : b.stats.profitFactor) + '</td>'
+        + '<td>' + (b.stats.maxConsecLoss == null ? '-' : b.stats.maxConsecLoss) + '</td>'
+        + '<td>' + (b.stats.avgHoldDays == null ? '-' : b.stats.avgHoldDays) + '</td>'
+        + rCell(b.stats.totalR, true)
+        + rCell(b.stats.maxDrawdownR, false)
+        + '<td class="sub-count">' + escHtml(mixText(b.stats.exitMix)) + '</td></tr>')
+    : '';
+
   const detailRows = [];
   const sim = d.simTrades || {};
   Object.keys(sim).forEach(id => {
@@ -942,7 +1068,9 @@ function tradeCard(d) {
     + '<div class="table-wrap"><table><thead><tr>'
     + '<th>策略</th><th>交易数</th><th>胜率</th><th>期望值R</th><th>平均盈利R</th><th>平均亏损R</th>'
     + '<th>盈亏比</th><th>最大连亏</th><th>平均持仓</th><th>累计R</th><th>R最大回撤</th><th>出场分布</th>'
-    + '</tr></thead><tbody>' + all + '</tbody></table></div>'
+    + '</tr></thead><tbody>' + baselineRow + all + '</tbody></table></div>'
+    + '<p class="hint">上表第一行「无条件基线」是不挑信号、机械建仓的对照组（出场规则与各策略完全相同）。'
+    + '若某套策略的期望值并不明显高于它，那点优势多半来自出场规则与这段行情，而不是择时。</p>'
     + '<p class="hint">「累计R」按单笔风险 1% 折算约等于账户累计收益（假设你能吃下每一个信号）；'
     + '「R最大回撤」是这条 R 曲线从高点到低点的跌幅，也是你真正要熬过去的东西——它往往比总收益更决定你拿不拿得住。</p>'
     + detail + '</div>';
@@ -1119,7 +1247,7 @@ async function loadPlans(status) {
         : '<a onclick="editPlan(' + p.id + ')">查看</a> · <a class="danger" onclick="delPlan(' + p.id + ')">删除</a>';
       return '<tr><td>' + (p.planDate || '') + '</td>'
         + '<td><a onclick="openStrategy(\'' + p.code + '\')">' + p.code + '</a></td>'
-        + '<td>' + (p.name || '') + '</td>'
+        + '<td>' + escHtml(p.name || '') + '</td>'
         + '<td>' + planFlagTag(p) + '</td>'
         + '<td>' + escHtml(p.reason || '-') + '</td>'
         + '<td>' + fmt(p.stopPrice, 3) + (p.stopDistancePct != null ? '<div class="sub">距止损 ' + signPct(p.stopDistancePct) + '</div>' : '') + '</td>'
@@ -1131,7 +1259,7 @@ async function loadPlans(status) {
     }).join('');
   } catch (e) {
     if (kpi) kpi.innerHTML = '';
-    body.innerHTML = '<tr><td colspan="11" class="empty">' + e.message + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="11" class="empty">' + escHtml(e.message) + '</td></tr>';
   }
 }
 
@@ -1375,7 +1503,7 @@ async function loadPositions(refresh) {
     }
   } catch (e) {
     kpi.innerHTML = '';
-    body.innerHTML = '<tr><td colspan="15" class="empty">' + e.message + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="15" class="empty">' + escHtml(e.message) + '</td></tr>';
     if (refresh) toast(e.message, 'error');
   } finally {
     setPosRefreshBusy(false);
@@ -1466,7 +1594,7 @@ async function loadDiscipline(scan) {
         + '<td>' + acts + '</td></tr>';
     }).join('');
   } catch (e) {
-    body.innerHTML = '<tr><td colspan="11" class="empty">' + e.message + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="11" class="empty">' + escHtml(e.message) + '</td></tr>';
   }
 }
 
@@ -1567,7 +1695,7 @@ async function loadEquity() {
     kpi.insertAdjacentHTML('beforeend', '<div class="hint" style="grid-column:1/-1;margin:4px 0 0">' + tips.join('；') + '</div>');
     equityLineChart('chartEquity', d.dates || [], d.mine || [], d.bench || [], d.flow || []);
   } catch (e) {
-    kpi.innerHTML = '<div class="empty">' + e.message + '</div>';
+    kpi.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   }
 }
 
@@ -1591,7 +1719,7 @@ async function loadTtLevels() {
     if (!document.getElementById('ttBuyPrice').value && d.prevLow) document.getElementById('ttBuyPrice').value = d.prevLow;
     if (!document.getElementById('ttSellPrice').value && d.prevHigh) document.getElementById('ttSellPrice').value = d.prevHigh;
   } catch (e) {
-    box.innerHTML = '<span class="hint" style="margin:0">' + e.message + '</span>';
+    box.innerHTML = '<span class="hint" style="margin:0">' + escHtml(e.message) + '</span>';
   }
 }
 
@@ -1848,8 +1976,81 @@ async function loadCharts() {
     fillStrategyOverview(null);
     getJSON('/api/strategy/overview', 20000).then(fillStrategyOverview).catch(() => fillStrategyOverview({ skipped: -1 }));
   } catch (e) {
-    kpi.innerHTML = '<div class="empty">' + e.message + '</div>';
+    kpi.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   }
+  // 实盘信号成绩单单独加载，不影响上面的成交统计
+  loadSignalOutcome();
+}
+
+/**
+ * 实盘信号成绩单：读 /api/signals/outcome。
+ * 与回测的区别要说清楚——这里没有调参空间，纯粹是「当时怎么想、后来怎么样」。
+ */
+async function loadSignalOutcome() {
+  const box = document.getElementById('sigOutcomeBox');
+  const kpi = document.getElementById('sigOutcomeKpi');
+  if (!box) return;
+  box.innerHTML = loadingHtml('统计信号成绩...');
+  if (kpi) kpi.innerHTML = '';
+  try {
+    const d = await getJSON('/api/signals/outcome?days=180', 15000);
+    const rows = d.rows || [];
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">近 180 天还没有可验证的信号记录。打开「今日复盘」会自动存当天的判断，攒几天再来。</div>';
+      return;
+    }
+    const label = { BUY: '偏多', SELL: '偏空', BUY_WEAK: '弱多', SELL_WEAK: '弱空' };
+    if (kpi) {
+      let evalCount = 0;
+      let hitCount = 0;
+      let sample = 0;
+      rows.forEach(r => {
+        evalCount += r.count || 0;
+        if (r.nextDaySamples) {
+          sample += r.nextDaySamples;
+          hitCount += (r.nextDayHitRate || 0) * r.nextDaySamples / 100;
+        }
+      });
+      const overall = sample ? (hitCount / sample * 100) : null;
+      kpi.innerHTML =
+        kpiHtml(evalCount, '已发信号')
+        + (overall == null
+          ? kpiHtml('-', '次日方向命中率')
+          : '<div class="kpi"><div class="v ' + (overall >= 50 ? 'up' : 'down') + '">'
+            + overall.toFixed(1) + '%</div><div class="l">次日方向命中率</div></div>')
+        + kpiHtml(sample, '可验证样本')
+        + kpiHtml(d.skipped || 0, '暂不可验证');
+    }
+    box.innerHTML = '<div class="table-wrap"><table><thead><tr>'
+      + '<th>结论</th><th>信号数</th><th>次日样本</th><th>次日命中率</th><th>次日均收益</th>'
+      + '<th>5日样本</th><th>5日命中率</th><th>5日均收益</th></tr></thead><tbody>'
+      + rows.map(r => '<tr>'
+        + '<td><span class="tag ' + consensusCls(r.consensus) + '">' + escHtml(label[r.consensus] || r.consensus) + '</span></td>'
+        + '<td>' + (r.count || 0) + '</td>'
+        + '<td>' + (r.nextDaySamples || 0) + '</td>'
+        + '<td>' + pctCell(r.nextDayHitRate) + '</td>'
+        + '<td class="' + pctCls(r.nextDayAvgReturn) + '">' + signPct(r.nextDayAvgReturn) + '</td>'
+        + '<td>' + (r.fiveDaySamples || 0) + '</td>'
+        + '<td>' + pctCell(r.fiveDayHitRate) + '</td>'
+        + '<td class="' + pctCls(r.fiveDayAvgReturn) + '">' + signPct(r.fiveDayAvgReturn) + '</td>'
+        + '</tr>').join('')
+      + '</tbody></table></div>'
+      + (d.lookAheadSkipped
+        ? '<div class="alert warn" style="margin-top:10px">有 ' + d.lookAheadSkipped
+          + ' 条记录是「用旧行情算出的判断」，已从统计里剔除——这类记录等于偷看了后续走势，'
+          + '留在样本里会让命中率虚高。看到这个提示说明当时的日K没刷新到最新。</div>'
+        : '')
+      + '<p class="hint">' + escHtml(d.note || '') + '　样本少于 20 条时命中率波动很大，先别急着下结论。</p>';
+  } catch (e) {
+    box.innerHTML = '<div class="empty">信号成绩加载失败：' + escHtml(e.message) + '</div>';
+  }
+}
+
+/** 命中率单元格：50% 以上视为有效（绿→红按 A 股语义，这里用涨色表示「判对了」更好读） */
+function pctCell(v) {
+  if (v == null) return '<span class="muted">-</span>';
+  const cls = v >= 50 ? 'up' : 'down';
+  return '<span class="' + cls + '">' + Number(v).toFixed(1) + '%</span>';
 }
 
 function fillStrategyOverview(ov) {
@@ -1867,7 +2068,7 @@ function fillStrategyOverview(ov) {
   barChart('chartWin',
     winStrats.map(s => s.strategyName),
     winStrats.map(s => s.winRate5d),
-    '#165dff');
+    '#165dff', '%');
   barChart('chartSig',
     strats.map(s => s.strategyName),
     strats.map(s => (s.buyCount || 0) + (s.sellCount || 0)),
@@ -1893,7 +2094,7 @@ function fillStrategyOverview(ov) {
         .filter(s => s.excessAvg5d != null)
         .map(s => s.strategyName + ' ' + signPct(s.excessAvg5d))
         .join('、');
-    winHint.innerHTML = '净胜率' + costTip + '，样本少于 30 个的策略不参与比较。'
+    winHint.innerHTML = '净胜率' + costTip + '，样本少于 ' + APP_CONST.minSamples + ' 个的策略不参与比较。';
       + (ov.stockCount ? ('已用缓存日 K 统计 ' + ov.stockCount + ' 只。') : '')
       + (ov.skipped ? '有 ' + ov.skipped + ' 只还没拉过 K 线，打开「策略学习」看过的票才会进入胜率。' : (ov.stockCount ? '' : '策略胜率不现场全算自选，避免卡住。先去「策略学习」看几只，再回来刷新。'))
       + (benchTip ? '<br>' + benchTip : '');
@@ -1912,7 +2113,7 @@ async function loadExecution() {
     const d = await getJSON('/api/execution/report', 15000);
     box.innerHTML = renderExecution(d);
   } catch (e) {
-    box.innerHTML = '<div class="empty">' + e.message + '</div>';
+    box.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   }
 }
 
@@ -2014,7 +2215,7 @@ async function loadRisk(refresh) {
     const d = await getJSON(url, refresh ? 60000 : 15000);
     box.innerHTML = renderRisk(d);
   } catch (e) {
-    box.innerHTML = '<div class="empty">' + e.message + '</div>';
+    box.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '刷新并拉行情'; }
   }
@@ -2090,7 +2291,7 @@ async function loadWalkForward() {
     const d = await getJSON('/api/strategy/walk-forward?fill=true', 120000);
     box.innerHTML = renderWalkForward(d);
   } catch (e) {
-    box.innerHTML = '<div class="empty">' + e.message + '</div>';
+    box.innerHTML = '<div class="empty">' + escHtml(e.message) + '</div>';
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '重新跑一次'; }
   }
@@ -2221,7 +2422,7 @@ async function loadTrades() {
 
 function tradeRowHtml(t, c) {
   const codeCell = '<a onclick="openStrategy(\'' + t.code + '\')">' + t.code + '</a>';
-  return '<tr><td>' + t.tradeDate + '</td><td>' + codeCell + '</td><td>' + (t.name || '') + '</td>'
+  return '<tr><td>' + t.tradeDate + '</td><td>' + codeCell + '</td><td>' + escHtml(t.name || '') + '</td>'
     + '<td><span class="tag ' + t.direction + '">' + dirLabel(t.direction) + '</span></td>'
     + '<td>' + fmt(t.shares, 2) + '</td><td>' + fmt(t.price, 3) + '</td><td>' + fmt(t.amount) + '</td>'
     + compareCells(c)
@@ -2423,7 +2624,7 @@ async function loadTradePlanOptions() {
     return;
   }
   pick.innerHTML = '<option value="">— 不关联（会算「无计划交易」）—</option>'
-    + mine.map(p => '<option value="' + p.id + '">#' + p.id + ' ' + (p.code || '') + ' ' + (p.name || '')
+    + mine.map(p => '<option value="' + p.id + '">#' + p.id + ' ' + (p.code || '') + ' ' + escHtml(p.name || '')
       + '｜计划价 ' + fmt(p.planPrice, 3)
       + '｜止损 ' + (p.stopPrice == null ? '未填' : fmt(p.stopPrice, 3))
       + '｜' + (p.planDate || '') + '</option>').join('');
@@ -2476,15 +2677,13 @@ async function importThs() {
     const j = await r.json();
     if (!r.ok) throw new Error(j.message || '导入失败');
     box.innerHTML = '<div class="alert ok">导入成功 ' + j.imported + ' 条，跳过（重复或空行） ' + j.skipped + ' 条。</div>'
-      + ((j.errors || []).length ? '<div class="alert warn">' + j.errors.slice(0, 8).join('<br>') + '</div>' : '');
+      + ((j.errors || []).length ? '<div class="alert warn">' + j.errors.slice(0, 8).map(escHtml).join('<br>') + '</div>' : '');
     toast('导入完成', 'success');
     loadTrades();
   } catch (e) {
-    box.innerHTML = '<div class="alert bad">' + e.message + '</div>';
+    box.innerHTML = '<div class="alert bad">' + escHtml(e.message) + '</div>';
   }
 }
 
 document.getElementById('reviewDate').addEventListener('change', loadToday);
-loadToday();
-pollAlerts();
-initStrategyPicks();
+loadConstants().finally(() => { show(initialPage()); initStrategyPicks(); });

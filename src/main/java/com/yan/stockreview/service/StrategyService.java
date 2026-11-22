@@ -32,10 +32,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class StrategyService {
+
+    private static final Logger log = LoggerFactory.getLogger(StrategyService.class);
 
     private final QuoteClient quoteClient;
     private final WatchlistService watchlistService;
@@ -43,6 +47,7 @@ public class StrategyService {
     private final TradeService tradeService;
     private final BenchmarkService benchmarkService;
     private final MarketRegimeService marketRegimeService;
+    private final SignalSnapshotService signalSnapshotService;
     private final StrategyEngine strategyEngine = new StrategyEngine();
 
     /** 每只股票的逐笔明细最多返回多少条（防止响应过大） */
@@ -50,13 +55,15 @@ public class StrategyService {
 
     public StrategyService(QuoteClient quoteClient, WatchlistService watchlistService,
                            TradePlanService tradePlanService, TradeService tradeService,
-                           BenchmarkService benchmarkService, MarketRegimeService marketRegimeService) {
+                           BenchmarkService benchmarkService, MarketRegimeService marketRegimeService,
+                           SignalSnapshotService signalSnapshotService) {
         this.quoteClient = quoteClient;
         this.watchlistService = watchlistService;
         this.tradePlanService = tradePlanService;
         this.tradeService = tradeService;
         this.benchmarkService = benchmarkService;
         this.marketRegimeService = marketRegimeService;
+        this.signalSnapshotService = signalSnapshotService;
     }
 
     public Map<String, Object> environment() {
@@ -121,6 +128,15 @@ public class StrategyService {
                     ? list : list.subList(list.size() - MAX_SIM_TRADES, list.size()));
         }
         map.put("simTrades", simTrades);
+        // 无条件基线：不挑信号、机械建仓，用同一套 ATR 出场跑一遍，作为各策略的对照
+        List<SimTrade> baselineTrades = strategyEngine.unconditionalBaseline(bars, benchmarkService.closesByDate());
+        Map<String, Object> baseline = new LinkedHashMap<>();
+        baseline.put("everyDays", StrategyEngine.BASELINE_EVERY_DAYS);
+        baseline.put("stats", TradeStats.from(baselineTrades, TradeSimulator.MIN_TRADES));
+        baseline.put("note", "不挑信号、每 " + StrategyEngine.BASELINE_EVERY_DAYS
+                + " 个交易日一个买点（配合「一次只持一笔」≈ 一直在场），出场规则与上面各策略完全相同。"
+                + "若某套策略的期望值并不明显高于它，那点优势多半来自出场规则与这段行情，而不是择时。");
+        map.put("baseline", baseline);
         map.put("tradeModel", tradeModel());
         map.put("lessons", result.lessons());
         map.put("selected", result.selected());
@@ -189,7 +205,15 @@ public class StrategyService {
     }
 
     public List<Map<String, Object>> watchlistSignals() {
-        return watchlistRows(true);
+        List<Map<String, Object>> rows = watchlistRows(true);
+        // 顺手把今日判断记账：同一天重复刷新只更新，不重复插入。
+        // 记账失败不影响返回——行情抓取已经够脆弱，不能因为统计把主流程弄挂。
+        try {
+            signalSnapshotService.capture(rows);
+        } catch (Exception ex) {
+            log.warn("今日信号快照落库失败（不影响页面）：{}", ex.getMessage());
+        }
+        return rows;
     }
 
     public Map<String, Object> todayDigest() {

@@ -1,5 +1,8 @@
 package com.yan.stockreview.strategy;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
 /**
  * 一次买卖往返的交易成本模型（A 股现货）。
  *
@@ -9,6 +12,8 @@ package com.yan.stockreview.strategy;
  *
  * <p>费用按 {@link #NOTIONAL} 名义本金折算成比例，所以「最低 5 元佣金」对小资金的影响会体现在结果里：
  * 名义本金 10 万元时往返成本约 0.21%（10 万元以下更贵）。
+ *
+ * <p>内部用 {@link BigDecimal} 计算，避免 double 累加漂移；对外仍返回 double（接口不变）。
  */
 public final class TradeCost {
 
@@ -24,6 +29,8 @@ public final class TradeCost {
     public static final double SLIPPAGE = 0.0005;
     /** 用于把最低佣金折算成比例的名义本金 */
     public static final double NOTIONAL = 100_000;
+
+    private static final int WORK_SCALE = 12;
 
     private TradeCost() {}
 
@@ -45,12 +52,16 @@ public final class TradeCost {
         if (!(entry > 0) || !(exit > 0)) {
             return 0;
         }
-        double buyAmount = NOTIONAL;
-        double buyFee = commission(buyAmount) + buyAmount * TRANSFER_FEE;
-        double cost = buyAmount + buyFee;
-        double sellAmount = NOTIONAL * exit / entry;
-        double sellFee = commission(sellAmount) + sellAmount * TRANSFER_FEE + sellAmount * STAMP_TAX;
-        return (sellAmount - sellFee) / cost - 1;
+        BigDecimal buyAmount = BigDecimal.valueOf(NOTIONAL);
+        BigDecimal buyFee = commission(buyAmount).add(buyAmount.multiply(BigDecimal.valueOf(TRANSFER_FEE)));
+        BigDecimal cost = buyAmount.add(buyFee);
+        BigDecimal sellAmount = buyAmount.multiply(BigDecimal.valueOf(exit))
+                .divide(BigDecimal.valueOf(entry), WORK_SCALE, RoundingMode.HALF_UP);
+        BigDecimal sellFee = commission(sellAmount)
+                .add(sellAmount.multiply(BigDecimal.valueOf(TRANSFER_FEE)))
+                .add(sellAmount.multiply(BigDecimal.valueOf(STAMP_TAX)));
+        BigDecimal net = sellAmount.subtract(sellFee);
+        return net.divide(cost, WORK_SCALE, RoundingMode.HALF_UP).doubleValue() - 1;
     }
 
     /** 一次往返的成本占名义本金的比例（用于前端展示「这一趟要多少成本才能保本」） */
@@ -66,15 +77,20 @@ public final class TradeCost {
         if (!(entry > 0) || !(exit > 0)) {
             return 0;
         }
-        double shares = NOTIONAL / entry;
-        double buyAmount = shares * entry;
-        double buyFee = commission(buyAmount) + buyAmount * TRANSFER_FEE;
-        double sellAmount = shares * exit;
-        double sellFee = commission(sellAmount) + sellAmount * TRANSFER_FEE + sellAmount * STAMP_TAX;
-        return (sellAmount - sellFee - buyAmount - buyFee) / shares;
+        BigDecimal entryBd = BigDecimal.valueOf(entry);
+        BigDecimal exitBd = BigDecimal.valueOf(exit);
+        BigDecimal shares = BigDecimal.valueOf(NOTIONAL).divide(entryBd, WORK_SCALE, RoundingMode.HALF_UP);
+        BigDecimal buyAmount = shares.multiply(entryBd);
+        BigDecimal buyFee = commission(buyAmount).add(buyAmount.multiply(BigDecimal.valueOf(TRANSFER_FEE)));
+        BigDecimal sellAmount = shares.multiply(exitBd);
+        BigDecimal sellFee = commission(sellAmount)
+                .add(sellAmount.multiply(BigDecimal.valueOf(TRANSFER_FEE)))
+                .add(sellAmount.multiply(BigDecimal.valueOf(STAMP_TAX)));
+        BigDecimal net = sellAmount.subtract(sellFee).subtract(buyAmount).subtract(buyFee);
+        return net.divide(shares, WORK_SCALE, RoundingMode.HALF_UP).doubleValue();
     }
 
-    private static double commission(double amount) {
-        return Math.max(amount * COMMISSION_RATE, COMMISSION_MIN);
+    private static BigDecimal commission(BigDecimal amount) {
+        return amount.multiply(BigDecimal.valueOf(COMMISSION_RATE)).max(BigDecimal.valueOf(COMMISSION_MIN));
     }
 }

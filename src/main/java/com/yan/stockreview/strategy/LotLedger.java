@@ -1,5 +1,8 @@
 package com.yan.stockreview.strategy;
 
+import com.yan.stockreview.util.Decimals;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,8 +11,13 @@ import java.util.Map;
 /**
  * FIFO 持仓账本：用成交流水还原「还剩多少股 / 还剩多少成本 / 已实现盈亏」。
  * 已实现只计已卖出的那部分成本，未平仓买入不能算进已实现。
+ *
+ * <p>成本与盈亏用 {@link BigDecimal} 累加，避免 double 在多次买卖后出现分位漂移；
+ * 对外输出的股数/金额仍按统一标度舍入为 double。
  */
 public final class LotLedger {
+
+    private static final int WORK_SCALE = 10;
 
     private LotLedger() {}
 
@@ -21,9 +29,20 @@ public final class LotLedger {
         }
     }
 
+    /** 可变持仓批次：数量与剩余成本 */
+    private static final class Lot {
+        private BigDecimal shares;
+        private BigDecimal cost;
+
+        private Lot(BigDecimal shares, BigDecimal cost) {
+            this.shares = shares;
+            this.cost = cost;
+        }
+    }
+
     public static Map<String, CodeState> replay(List<Fill> fills) {
-        Map<String, List<double[]>> lots = new LinkedHashMap<>();
-        Map<String, Double> realized = new LinkedHashMap<>();
+        Map<String, List<Lot>> lots = new LinkedHashMap<>();
+        Map<String, BigDecimal> realized = new LinkedHashMap<>();
         if (fills == null) {
             return Map.of();
         }
@@ -33,60 +52,59 @@ public final class LotLedger {
             }
             String code = f.code().trim();
             String dir = f.direction() == null ? "" : f.direction().trim().toLowerCase();
-            double amt = f.amount() != null && f.amount() > 0 ? f.amount() : f.shares() * f.price();
+            BigDecimal shares = BigDecimal.valueOf(f.shares());
+            BigDecimal amt = f.amount() != null && f.amount() > 0
+                    ? BigDecimal.valueOf(f.amount())
+                    : shares.multiply(BigDecimal.valueOf(f.price()));
             lots.computeIfAbsent(code, k -> new ArrayList<>());
-            realized.putIfAbsent(code, 0.0);
+            realized.putIfAbsent(code, BigDecimal.ZERO);
             if ("buy".equals(dir)) {
-                lots.get(code).add(new double[] {f.shares(), amt});
+                lots.get(code).add(new Lot(shares, amt));
             } else if ("sell".equals(dir)) {
-                double remain = f.shares();
-                double proceeds = amt;
-                double costTaken = 0;
-                List<double[]> queue = lots.get(code);
-                while (remain > 1e-8 && !queue.isEmpty()) {
-                    double[] lot = queue.get(0);
-                    double take = Math.min(lot[0], remain);
-                    double lotCost = lot[0] <= 0 ? 0 : lot[1] * (take / lot[0]);
-                    costTaken += lotCost;
-                    lot[0] -= take;
-                    lot[1] -= lotCost;
-                    remain -= take;
-                    if (lot[0] <= 1e-8) {
+                BigDecimal remain = shares;
+                BigDecimal costTaken = BigDecimal.ZERO;
+                List<Lot> queue = lots.get(code);
+                while (remain.signum() > 0 && !queue.isEmpty()) {
+                    Lot lot = queue.get(0);
+                    BigDecimal take = lot.shares.min(remain);
+                    BigDecimal lotCost = lot.shares.signum() <= 0
+                            ? BigDecimal.ZERO
+                            : lot.cost.multiply(take).divide(lot.shares, WORK_SCALE, RoundingMode.HALF_UP);
+                    costTaken = costTaken.add(lotCost);
+                    lot.shares = lot.shares.subtract(take);
+                    lot.cost = lot.cost.subtract(lotCost);
+                    remain = remain.subtract(take);
+                    if (lot.shares.signum() <= 0) {
                         queue.remove(0);
                     }
                 }
-                double soldAmt = proceeds * (f.shares() - remain) / f.shares();
-                if (remain > 1e-6) {
-                    // 卖超了，没有对应买入：把多卖的部分按 0 成本计，避免把账弄「好看」
-                    soldAmt = proceeds;
-                }
-                realized.merge(code, soldAmt - costTaken, Double::sum);
+                // 卖超了（remain > 0）说明没有对应买入：多卖部分按 0 成本计，避免把账弄「好看」
+                BigDecimal soldAmt = remain.signum() > 0
+                        ? amt
+                        : amt.multiply(shares.subtract(remain)).divide(shares, WORK_SCALE, RoundingMode.HALF_UP);
+                realized.merge(code, soldAmt.subtract(costTaken), BigDecimal::add);
             }
         }
         Map<String, CodeState> out = new LinkedHashMap<>();
-        for (Map.Entry<String, List<double[]>> e : lots.entrySet()) {
-            double shares = 0;
-            double cost = 0;
-            for (double[] lot : e.getValue()) {
-                if (lot[0] > 1e-8) {
-                    shares += lot[0];
-                    cost += lot[1];
+        for (Map.Entry<String, List<Lot>> e : lots.entrySet()) {
+            BigDecimal shares = BigDecimal.ZERO;
+            BigDecimal cost = BigDecimal.ZERO;
+            for (Lot lot : e.getValue()) {
+                if (lot.shares.signum() > 0) {
+                    shares = shares.add(lot.shares);
+                    cost = cost.add(lot.cost);
                 }
             }
-            out.put(e.getKey(), new CodeState(e.getKey(), round4(shares), round2(cost),
-                    round2(realized.getOrDefault(e.getKey(), 0.0))));
+            out.put(e.getKey(), new CodeState(e.getKey(),
+                    Decimals.round(shares.doubleValue(), Decimals.SCALE_QTY),
+                    Decimals.round(cost.doubleValue(), Decimals.SCALE_MONEY),
+                    Decimals.round(realized.getOrDefault(e.getKey(), BigDecimal.ZERO).doubleValue(),
+                            Decimals.SCALE_MONEY)));
         }
-        for (Map.Entry<String, Double> e : realized.entrySet()) {
-            out.putIfAbsent(e.getKey(), new CodeState(e.getKey(), 0, 0, round2(e.getValue())));
+        for (Map.Entry<String, BigDecimal> e : realized.entrySet()) {
+            out.putIfAbsent(e.getKey(), new CodeState(e.getKey(), 0, 0,
+                    Decimals.round(e.getValue().doubleValue(), Decimals.SCALE_MONEY)));
         }
         return out;
-    }
-
-    private static double round2(double v) {
-        return Math.round(v * 100) / 100.0;
-    }
-
-    private static double round4(double v) {
-        return Math.round(v * 10000) / 10000.0;
     }
 }

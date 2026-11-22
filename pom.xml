@@ -57,6 +57,11 @@
             <artifactId>xxl-job-core</artifactId>
             <version>2.4.1</version>
         </dependency>
+        <!-- Flyway：版本化迁移（索引/约束）。由 FlywayMigrationRunner 在 Hibernate 建表后执行 -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

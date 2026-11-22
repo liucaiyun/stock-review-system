@@ -82,7 +82,11 @@ public class CacheWarmupRunner implements ApplicationRunner {
         } catch (Exception ex) {
             log.warn("预热：沪深300 拉取失败（{}），首次访问净值相关页面会再试", ex.getMessage());
         }
-        for (String[] idx : new String[][] {{"1.000001", "上证"}, {"0.399006", "创业板"}}) {
+        // 风格对照用的指数日K：上证 / 创业板 / 上证50 / 中证500 / 中证1000
+        // 全部预热后，「周期和环境汇总」的风格表第一次打开就是齐的
+        for (String[] idx : new String[][] {
+                {"1.000001", "上证"}, {"0.399006", "创业板"},
+                {"1.000016", "上证50"}, {"1.000905", "中证500"}, {"1.000852", "中证1000"}}) {
             try {
                 quoteClient.fetchKline(idx[0], 180);
                 log.info("预热：{} 日K就绪", idx[1]);

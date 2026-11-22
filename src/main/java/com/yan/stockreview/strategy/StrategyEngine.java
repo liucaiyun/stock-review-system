@@ -50,8 +50,19 @@ public class StrategyEngine {
 
     /** 次日开盘缺口 ≥ 9.5% 视为涨停开盘、买不到（主板 10%、创业板/科创板 20%、ST 5% 无法在此精确区分） */
     public static final double LIMIT_UP_GAP = 0.095;
+
+    /** 无条件基线标识：不挑信号、机械建仓的对照组 */
+    public static final String BASELINE_ID = "BASELINE_UNCONDITIONAL";
+    /** 无条件基线每隔几个交易日挂一个买点（配合「一次只持一笔」≈ 一直在场） */
+    public static final int BASELINE_EVERY_DAYS = 3;
     /** 少于这个样本数就不显示胜率，只显示「样本不足」 */
     public static final int MIN_SAMPLES = 30;
+
+    /** RSI 策略阈值：上穿超卖线记买点，下穿超买线记卖点 */
+    public static final double RSI_OVERSOLD = 30;
+    public static final double RSI_OVERBOUGHT = 70;
+    /** 放量突破：成交量 > 20 日均量 × 该倍数 */
+    public static final double VOLUME_MULTIPLE = 1.5;
 
     public AnalysisResult analyze(List<KlineBar> bars) {
         return analyze(bars, NAMES.keySet(), null);
@@ -122,10 +133,10 @@ public class StrategyEngine {
             }
 
             if (use.contains(RSI) && valid(rsi[i]) && valid(rsi[i - 1])) {
-                if (rsi[i - 1] <= 30 && rsi[i] > 30) {
-                    signals.add(sig(date, RSI, "BUY", "RSI 由超卖区上穿 30", price));
-                } else if (rsi[i - 1] >= 70 && rsi[i] < 70) {
-                    signals.add(sig(date, RSI, "SELL", "RSI 由超买区下穿 70", price));
+                if (rsi[i - 1] <= RSI_OVERSOLD && rsi[i] > RSI_OVERSOLD) {
+                    signals.add(sig(date, RSI, "BUY", "RSI 由超卖区上穿 " + (int) RSI_OVERSOLD, price));
+                } else if (rsi[i - 1] >= RSI_OVERBOUGHT && rsi[i] < RSI_OVERBOUGHT) {
+                    signals.add(sig(date, RSI, "SELL", "RSI 由超买区下穿 " + (int) RSI_OVERBOUGHT, price));
                 }
             }
 
@@ -147,8 +158,8 @@ public class StrategyEngine {
 
             if (use.contains(VOL) && valid(volMa20[i]) && valid(ma20[i]) && i >= 20) {
                 double prevHigh = maxClose(close, i - 20, i - 1);
-                if (close[i] > prevHigh && vol[i] > volMa20[i] * 1.5 && close[i] > ma20[i]) {
-                    signals.add(sig(date, VOL, "BUY", "放量（>1.5倍均量）突破近20日高点", price));
+                if (close[i] > prevHigh && vol[i] > volMa20[i] * VOLUME_MULTIPLE && close[i] > ma20[i]) {
+                    signals.add(sig(date, VOL, "BUY", "放量（>" + VOLUME_MULTIPLE + "倍均量）突破近20日高点", price));
                 }
             }
 
@@ -236,6 +247,22 @@ public class StrategyEngine {
 
     /** 回测产物：分期限统计 + 每个策略的逐笔成交记录 */
     public record BacktestOutcome(List<StrategyStats> stats, Map<String, List<SimTrade>> trades) {}
+
+    /**
+     * 无条件基线：不挑任何信号，机械地每 {@value #BASELINE_EVERY_DAYS} 个交易日挂一个买点，
+     * 用与策略<b>完全相同</b>的 ATR 出场规则跑一遍。它的作用是当对照组——
+     * 如果某套策略的期望值并不明显高于它，那点「edge」多半来自出场规则与这段行情，而不是择时。
+     */
+    public List<SimTrade> unconditionalBaseline(List<KlineBar> bars, Map<String, Double> benchCloses) {
+        if (bars == null || bars.size() < 30) {
+            return List.of();
+        }
+        List<SignalPoint> signals = new ArrayList<>();
+        for (int i = 0; i + 1 < bars.size(); i += BASELINE_EVERY_DAYS) {
+            signals.add(new SignalPoint(bars.get(i).date(), BASELINE_ID, "无条件基线", "BUY", "", 0));
+        }
+        return TradeSimulator.simulate(bars, signals, BASELINE_ID, benchCloses);
+    }
 
     /**
      * 逐信号回测。口径故意对自己不利，目的是别再高估：
@@ -595,7 +622,7 @@ public class StrategyEngine {
         double prevHigh = maxClose(close, i - 20, i - 1);
         double ratio = volMa == 0 ? 0 : vol / volMa;
         boolean newHigh = close[i] > prevHigh;
-        boolean hot = vol > volMa * 1.5;
+        boolean hot = vol > volMa * VOLUME_MULTIPLE;
         boolean above = valid(ma20) && close[i] > ma20;
         return "量比约 " + r(ratio) + " 倍，收盘" + (newHigh ? "创了" : "没有创") + "近20日新高，价格在 MA20 "
                 + (above ? "上方" : "下方") + "。"

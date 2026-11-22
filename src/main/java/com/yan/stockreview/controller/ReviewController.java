@@ -1,7 +1,7 @@
 package com.yan.stockreview.controller;
 
+import com.yan.stockreview.dto.DailyReviewView;
 import com.yan.stockreview.dto.QuoteSnapshot;
-import com.yan.stockreview.entity.DailyReview;
 import com.yan.stockreview.entity.ReviewItem;
 import com.yan.stockreview.service.ReviewService;
 import java.time.LocalDate;
@@ -31,15 +31,15 @@ public class ReviewController {
     }
 
     @GetMapping("/recent")
-    public List<DailyReview> recent() {
-        return reviewService.recent();
+    public List<DailyReviewView> recent() {
+        return reviewService.recent().stream().map(DailyReviewView::of).toList();
     }
 
     @PostMapping
-    public DailyReview save(@RequestBody SaveRequest req) {
+    public DailyReviewView save(@RequestBody SaveRequest req) {
         LocalDate date = req.date == null || req.date.isBlank() ? LocalDate.now() : LocalDate.parse(req.date);
-        return reviewService.save(date, req.marketBias, req.sentiment, req.content, req.indices, req.items,
-                req.mistakeTags);
+        return DailyReviewView.of(reviewService.save(date, req.marketBias, req.sentiment, req.content, req.indices,
+                req.items, req.mistakeTags));
     }
 
     public static class SaveRequest {

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.yan.stockreview.util.Decimals;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -178,7 +179,8 @@ public class DisciplineService {
             if (!qs.isEmpty()) {
                 return qs.get(0).price();
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("纪律线取现价失败 code={}: {}", code, ex.getMessage());
         }
         return null;
     }
@@ -221,7 +223,8 @@ public class DisciplineService {
                 if (stock != null && stock.getSecid() != null && !stock.getSecid().isBlank()) {
                     secids.add(stock.getSecid());
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.debug("硬抗事件取代码失败 id={}: {}", ev.getId(), ex.getMessage());
             }
         }
         if (!secids.isEmpty()) {
@@ -358,8 +361,7 @@ public class DisciplineService {
     }
 
     private static double round(double v, int scale) {
-        double p = Math.pow(10, scale);
-        return Math.round(v * p) / p;
+        return Decimals.round(v, scale);
     }
 
     /** 「已执行止损」必须能对上破线日后 7 天内的卖出成交，否则算自报。 */

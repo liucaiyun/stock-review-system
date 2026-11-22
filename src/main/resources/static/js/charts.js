@@ -175,15 +175,47 @@ function renderKlineChart(elId, data) {
   });
 }
 
-function barChart(id, names, values, color) {
+/**
+ * 横向条形图：策略名是较长中文，横排比竖排可读性好得多，
+ * 数值直接标在条尾，不用悬停也能读。
+ */
+function barChart(id, names, values, color, unit) {
   const c = getChart(id);
   if (!c) return;
+  const suffix = unit || '';
   c.setOption({
-    tooltip: { trigger: 'axis' },
-    grid: { left: 40, right: 16, top: 24, bottom: 48 },
-    xAxis: { type: 'category', data: names, axisLabel: { rotate: 30 } },
-    yAxis: { type: 'value' },
-    series: [{ type: 'bar', data: values, itemStyle: { color: color || '#165dff' }, barMaxWidth: 36 }]
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      valueFormatter: v => (v == null ? '-' : v + suffix)
+    },
+    grid: { left: 8, right: 56, top: 10, bottom: 6, containLabel: true },
+    xAxis: {
+      type: 'value',
+      splitLine: { lineStyle: { type: 'dashed', color: '#eef1f6' } },
+      axisLabel: { color: '#8a93a3', fontSize: 11, formatter: '{value}' + suffix }
+    },
+    yAxis: {
+      type: 'category',
+      data: names,
+      inverse: true,
+      axisTick: { show: false },
+      axisLine: { show: false },
+      axisLabel: { color: '#4e5969', fontSize: 11, width: 118, overflow: 'truncate' }
+    },
+    series: [{
+      type: 'bar',
+      data: values,
+      barMaxWidth: 16,
+      itemStyle: { color: color || '#165dff', borderRadius: [0, 6, 6, 0] },
+      label: {
+        show: true,
+        position: 'right',
+        fontSize: 11,
+        color: '#4e5969',
+        formatter: p => (p.value == null ? '-' : p.value + suffix)
+      }
+    }]
   }, true);
 }
 
@@ -266,11 +298,29 @@ function pieChart(id, items) {
   }
   c.setOption({
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c}（{d}%）' },
+    legend: {
+      type: 'scroll',
+      orient: 'vertical',
+      right: 6,
+      top: 'middle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 8,
+      textStyle: { fontSize: 11, color: '#4e5969' },
+      formatter: name => (name && name.length > 9 ? name.slice(0, 9) + '…' : name)
+    },
     series: [{
       type: 'pie',
-      radius: ['38%', '66%'],
+      radius: ['42%', '66%'],
+      center: ['34%', '50%'],
+      avoidLabelOverlap: true,
+      minShowLabelAngle: 4,
       itemStyle: { borderColor: '#fff', borderWidth: 2 },
-      label: { formatter: '{b}\n{d}%' },
+      label: { show: false },
+      labelLine: { show: false },
+      emphasis: {
+        label: { show: true, fontSize: 12, fontWeight: 600, formatter: '{b}\n{d}%' }
+      },
       data: items
     }]
   }, true);

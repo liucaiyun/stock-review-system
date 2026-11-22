@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.yan.stockreview.util.Decimals;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -220,10 +221,10 @@ public class EquityService {
     }
 
     private static double round2(double v) {
-        return Math.round(v * 100) / 100.0;
+        return Decimals.round(v, Decimals.SCALE_MONEY);
     }
 
     private static double round4(double v) {
-        return Math.round(v * 10000) / 10000.0;
+        return Decimals.round(v, Decimals.SCALE_QTY);
     }
 }

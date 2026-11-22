@@ -84,6 +84,27 @@ class TradeSimulatorTest {
     }
 
     @Test
+    void limitDownLockDefersSellToNextOpen() {
+        List<KlineBar> b = with(flat(60, 100, 1.0), 22, barV(22, 90, 90, 90, 90, 1000)); // 全都跌停封死
+        b = with(b, 23, barV(23, 91, 92, 90.5, 91, 1000));
+        List<SimTrade> t = TradeSimulator.simulate(b, List.of(sig(20, "T", "BUY")), "T", null);
+        assertEquals(1, t.size());
+        assertTrue(t.get(0).exitReason().contains("延后"), t.get(0).exitReason());
+        assertEquals(date(23), t.get(0).exitDate());
+    }
+
+    @Test
+    void suspendedExitDayDefersSell() {
+        // 停牌日（成交量 0）不能卖，卖点出场顺延到下一个可交易日开盘
+        List<KlineBar> b = with(flat(60, 100, 1.0), 22, barV(22, 100, 100, 100, 100, 0));
+        List<SimTrade> t = TradeSimulator.simulate(b,
+                List.of(sig(20, "T", "BUY"), sig(21, "T", "SELL")), "T", null);
+        assertEquals(1, t.size());
+        assertEquals(date(23), t.get(0).exitDate());
+        assertTrue(t.get(0).exitReason().contains("延后"), t.get(0).exitReason());
+    }
+
+    @Test
     void tradeStatsFromFourTrades() {
         List<SimTrade> fake = List.of(
                 fakeTrade("2025-01-01", 2.0), fakeTrade("2025-01-02", -1.0),
@@ -109,6 +130,10 @@ class TradeSimulatorTest {
 
     static KlineBar bar(int i, double o, double h, double l, double c) {
         return new KlineBar(date(i), o, c, h, l, 1000, 0, 0, 0);
+    }
+
+    static KlineBar barV(int i, double o, double h, double l, double c, double v) {
+        return new KlineBar(date(i), o, c, h, l, v, 0, 0, 0);
     }
 
     static List<KlineBar> with(List<KlineBar> bars, int idx, KlineBar b) {

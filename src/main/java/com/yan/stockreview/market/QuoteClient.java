@@ -29,6 +29,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.yan.stockreview.util.TradingCalendar;
+import com.yan.stockreview.util.TtlExpiry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -39,6 +43,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class QuoteClient {
 
+    private static final Logger log = LoggerFactory.getLogger(QuoteClient.class);
+
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
     private static final String KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
             + "?secid=%s&ut=fa5fd1943c7b386f172d6893dbfba10b"
@@ -47,7 +53,7 @@ public class QuoteClient {
     private static final String ULIST_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
             + "?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f5,f6&secids=%s";
     private static final String SUGGEST_URL = "https://searchapi.eastmoney.com/api/suggest/get"
-            + "?input=%s&type=14&token=FAKESECRET_k3l4m5n6o7p8q9r0s1t2&count=8";
+            + "?input=%s&type=14&token=%s&count=8";
     private static final String TENCENT_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,%d,qfq";
     private static final String TENCENT_QUOTE = "https://qt.gtimg.cn/q=%s";
     private static final String SINA_QUOTE = "https://hq.sinajs.cn/list=%s";
@@ -94,14 +100,17 @@ public class QuoteClient {
     private final Object indexLock = new Object();
     private final Semaphore httpPermits = new Semaphore(4);
     private final KlineStore klineStore;
+    private final String suggestToken;
 
     public QuoteClient(ObjectMapper objectMapper,
                        @Value("${stock.quote.connect-timeout-ms:8000}") int connectTimeoutMs,
                        @Value("${stock.quote.read-timeout-ms:12000}") int readTimeoutMs,
+                       @Value("${stock.quote.suggest-token:D43BF722C8E33BDC906FB84D85E326E8}") String suggestToken,
                        KlineStore klineStore) {
         this.objectMapper = objectMapper;
         this.connectTimeoutMs = connectTimeoutMs;
         this.readTimeoutMs = readTimeoutMs;
+        this.suggestToken = suggestToken;
         this.klineStore = klineStore;
         this.klineCache = Caffeine.newBuilder()
                 .expireAfterWrite(6, TimeUnit.HOURS)
@@ -112,7 +121,7 @@ public class QuoteClient {
                 .maximumSize(200)
                 .build();
         this.quoteCache = Caffeine.newBuilder()
-                .expireAfterWrite(20, TimeUnit.SECONDS)
+                .expireAfter(new TtlExpiry<String, List<QuoteSnapshot>>(TradingCalendar::quoteTtl))
                 .maximumSize(200)
                 .build();
         this.boardCache = Caffeine.newBuilder()
@@ -120,7 +129,7 @@ public class QuoteClient {
                 .maximumSize(800)
                 .build();
         this.rsCache = Caffeine.newBuilder()
-                .expireAfterWrite(45, TimeUnit.SECONDS)
+                .expireAfter(new TtlExpiry<String, RelativeStrength>(TradingCalendar::relativeStrengthTtl))
                 .maximumSize(400)
                 .build();
         this.industryCache = Caffeine.newBuilder()
@@ -134,76 +143,72 @@ public class QuoteClient {
             return List.of();
         }
         String key = keyword.trim();
-        List<StockSuggest> cached = suggestCache.getIfPresent(key);
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            String url = String.format(SUGGEST_URL, URLEncoder.encode(key, StandardCharsets.UTF_8));
-            JsonNode root = getJson(url);
-            JsonNode data = root.path("QuotationCodeTable").path("Data");
-            List<StockSuggest> list = new ArrayList<>();
-            if (data.isArray()) {
-                for (JsonNode n : data) {
-                    String code = text(n, "Code");
-                    String quoteId = text(n, "QuoteID");
-                    if (code == null || quoteId == null || !quoteId.contains(".")) {
-                        continue;
+        // per-key 加载：同一关键词的并发冷缓存只会打一次行情源
+        return suggestCache.get(key, k -> {
+            try {
+                String url = String.format(SUGGEST_URL, URLEncoder.encode(key, StandardCharsets.UTF_8), suggestToken);
+                JsonNode root = getJson(url);
+                JsonNode data = root.path("QuotationCodeTable").path("Data");
+                List<StockSuggest> list = new ArrayList<>();
+                if (data.isArray()) {
+                    for (JsonNode n : data) {
+                        String code = text(n, "Code");
+                        String quoteId = text(n, "QuoteID");
+                        if (code == null || quoteId == null || !quoteId.contains(".")) {
+                            continue;
+                        }
+                        String marketName = text(n, "MktNum");
+                        String typeName = text(n, "SecurityTypeName");
+                        String market = MarketCodeUtil.inferMarket(code);
+                        if (quoteId.startsWith("1.")) {
+                            market = "SH";
+                        } else if (code.startsWith("8") || code.startsWith("4")) {
+                            market = "BJ";
+                        } else if (quoteId.startsWith("0.")) {
+                            market = "SZ";
+                        }
+                        list.add(new StockSuggest(code, text(n, "Name"), market, quoteId, typeName != null ? typeName : marketName));
                     }
-                    String marketName = text(n, "MktNum");
-                    String typeName = text(n, "SecurityTypeName");
-                    String market = MarketCodeUtil.inferMarket(code);
-                    if (quoteId.startsWith("1.")) {
-                        market = "SH";
-                    } else if (code.startsWith("8") || code.startsWith("4")) {
-                        market = "BJ";
-                    } else if (quoteId.startsWith("0.")) {
-                        market = "SZ";
-                    }
-                    list.add(new StockSuggest(code, text(n, "Name"), market, quoteId, typeName != null ? typeName : marketName));
                 }
+                return list;
+            } catch (Exception ex) {
+                throw new IllegalStateException("搜索股票失败：" + ex.getMessage(), ex);
             }
-            suggestCache.put(key, list);
-            return list;
-        } catch (Exception ex) {
-            throw new IllegalStateException("搜索股票失败：" + ex.getMessage(), ex);
-        }
+        });
     }
 
     public List<KlineBar> fetchKline(String secid, int limit) {
         int n = Math.min(Math.max(limit, 30), 500);
         String cacheKey = secid + "|" + n;
-        List<KlineBar> cached = klineCache.getIfPresent(cacheKey);
-        if (cached != null) {
-            return cached;
-        }
-        List<KlineBar> bars = null;
-        Exception last = null;
-        try {
-            bars = fetchEastMoneyKline(secid, n);
-        } catch (Exception ex) {
-            last = ex;
-        }
-        if (isEmpty(bars)) {
+        // per-key 加载：同一 secid 的并发冷缓存只拉一次，避免击穿行情源
+        return klineCache.get(cacheKey, k -> {
+            List<KlineBar> bars = null;
+            Exception last = null;
             try {
-                bars = fetchTencentKline(secid, n);
+                bars = fetchEastMoneyKline(secid, n);
             } catch (Exception ex) {
                 last = ex;
             }
-        }
-        if (isEmpty(bars)) {
-            try {
-                bars = fetchSinaKline(secid, n);
-            } catch (Exception ex) {
-                last = ex;
+            if (isEmpty(bars)) {
+                try {
+                    bars = fetchTencentKline(secid, n);
+                } catch (Exception ex) {
+                    last = ex;
+                }
             }
-        }
-        if (isEmpty(bars)) {
-            throw new IllegalStateException("拉取K线失败：" + (last == null ? "无数据" : last.getMessage()), last);
-        }
-        klineCache.put(cacheKey, bars);
-        persistKline(secid, bars);
-        return bars;
+            if (isEmpty(bars)) {
+                try {
+                    bars = fetchSinaKline(secid, n);
+                } catch (Exception ex) {
+                    last = ex;
+                }
+            }
+            if (isEmpty(bars)) {
+                throw new IllegalStateException("拉取K线失败：" + (last == null ? "无数据" : last.getMessage()), last);
+            }
+            persistKline(secid, bars);
+            return bars;
+        });
     }
 
     /** 只读：内存 → 落盘。统计总览 / walk-forward / ATR 纪律线用，不打行情。 */
@@ -233,7 +238,8 @@ public class QuoteClient {
         }
         try {
             klineStore.save(secid, bars);
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("K线落库失败 secid={}: {}", secid, ex.getMessage());
         }
     }
 
@@ -278,7 +284,8 @@ public class QuoteClient {
             if (!quotes.isEmpty() && quotes.get(0).name() != null) {
                 return quotes.get(0).name();
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("获取名称失败 secid={}: {}", secid, ex.getMessage());
         }
         try {
             JsonNode root = getJson(String.format(KLINE_URL, secid, 2));
@@ -447,18 +454,21 @@ public class QuoteClient {
         profile.setCode(key);
         try {
             fillFromF10(profile, key);
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("F10 基础信息失败 code={}: {}", key, ex.getMessage());
         }
         if (isBlankList(profile.getEmIndustry()) && secid != null && !secid.isBlank()) {
             try {
                 fillFromQuote(profile, secid);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.debug("取板块(quote)失败 secid={}: {}", secid, ex.getMessage());
             }
         } else if (isBlankList(profile.getEmIndustry())) {
             try {
                 String guessed = MarketCodeUtil.parse(key).secid();
                 fillFromQuote(profile, guessed);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.debug("取板块(guess)失败 code={}: {}", key, ex.getMessage());
             }
         }
         if (isBlankList(profile.getEmIndustry()) && !isBlankList(profile.getEm2016())) {
@@ -470,7 +480,8 @@ public class QuoteClient {
         if (profile.getIndustrySecid() == null && secid != null && !secid.isBlank()) {
             try {
                 fillFromSlist(profile, secid);
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                log.debug("取板块(slist)失败 secid={}: {}", secid, ex.getMessage());
             }
         }
         if (profile.getIndustrySecid() != null && profile.getIndustryCode() != null) {
@@ -545,7 +556,8 @@ public class QuoteClient {
                 }
                 s5 = pctFrom(bars, 5);
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("相对强弱取个股K线失败 secid={}: {}", secid, ex.getMessage());
         }
         if (boardSecid == null) {
             RelativeStrength none = RelativeStrength.none(code, profile.getName(), profile.getPath(),
@@ -562,7 +574,8 @@ public class QuoteClient {
                     boardName = bq.name();
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("取板块报价失败 secid={}: {}", boardSecid, ex.getMessage());
         }
         if (b1 == null) {
             for (IndustryBoard b : loadIndustryBoards()) {
@@ -583,7 +596,8 @@ public class QuoteClient {
             if (b1 == null) {
                 b1 = lastPct(boardBars);
             }
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            log.debug("取板块K线失败 secid={}: {}", boardSecid, ex.getMessage());
         }
         Double rs1 = (s1 != null && b1 != null) ? round2(s1 - b1) : null;
         Double rs5 = (s5 != null && b5 != null) ? round2(s5 - b5) : null;
@@ -1240,7 +1254,7 @@ public class QuoteClient {
                     if (status >= 200 && status < 300) {
                         return body;
                     }
-                    last = new IllegalStateException("行情接口 HTTP " + status);
+                    last = new IllegalStateException("行情接口 HTTP " + status + bodySnippet(body));
                 } catch (Exception ex) {
                     last = ex;
                 } finally {
@@ -1256,6 +1270,14 @@ public class QuoteClient {
                 httpPermits.release();
             }
         }
+    }
+
+    private static String bodySnippet(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        String one = body.replaceAll("\\s+", " ").trim();
+        return "：" + (one.length() > 200 ? one.substring(0, 200) + "…" : one);
     }
 
     private static boolean isEmpty(List<KlineBar> bars) {
