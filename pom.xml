@@ -42,6 +42,13 @@
             <artifactId>h2</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- MySQL 驱动：切到 MySQL 时用（profile=mysql）。默认 H2 不加载它，但不影响启动。
+             版本由 spring-boot-dependencies 管理，无需手写 version。 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>

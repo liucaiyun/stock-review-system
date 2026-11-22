@@ -47,7 +47,16 @@ public final class SecretConfigLocator {
             "sim.ai.model",
             "sim.ai.base-url",
             "sim.ai.timeout-seconds",
-            "sim.ai.enabled"
+            "sim.ai.enabled",
+            // 数据库凭证：同样属于不能进 Git 的信息
+            "spring.datasource.username",
+            "spring.datasource.password",
+            "spring.datasource.url",
+            "DB_HOST",
+            "DB_PORT",
+            "DB_NAME",
+            "DB_USER",
+            "DB_PASSWORD"
     );
 
     /** 与环境变量同名的场景：环境变量存在时优先 */

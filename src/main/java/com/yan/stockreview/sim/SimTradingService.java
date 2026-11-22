@@ -129,7 +129,10 @@ public class SimTradingService {
             double affordable = AShareRules.roundToLot(
                     AShareRules.maxLots(cash, price), code);
             if (affordable < AShareRules.LOT_SIZE) {
-                return Fill.reject(String.format("资金不足：需 %.2f 元，可用 %.2f 元", -cost.netCashFlow(), cash));
+                double oneLot = price * AShareRules.LOT_SIZE;
+                return Fill.reject(String.format(
+                        "资金不足：买入一手（%d 股）约需 %.2f 元，可用仅 %.2f 元",
+                        AShareRules.LOT_SIZE, oneLot, cash));
             }
             lotShares = affordable;
             cost = SimTradeCost.compute(price, lotShares, false);

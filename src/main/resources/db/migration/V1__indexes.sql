@@ -1,6 +1,13 @@
--- 索引迁移：ddl-auto=update 不会给老库补索引，这里显式建，可重复执行。
--- （唯一索引 uq_watch_code 在 FlywayMigrationRunner 里单独处理，因为老库可能有重复代码需先清理。）
-CREATE INDEX IF NOT EXISTS idx_trade_code_date ON trade_record (code, trade_date);
-CREATE INDEX IF NOT EXISTS idx_trade_date ON trade_record (trade_date);
-CREATE INDEX IF NOT EXISTS idx_discipline_code_status ON discipline_event (code, status);
-CREATE INDEX IF NOT EXISTS idx_trade_plan_code_status ON trade_plan (code, status);
+-- V1 原本是建索引，现已改为空脚本。
+--
+-- 原因：CREATE INDEX IF NOT EXISTS 是 H2 专有语法，MySQL 不支持（MySQL 必须先查存在性）。
+-- 而 Flyway 迁移一旦有一条语法错就整体中止，后续脚本全部不执行，
+-- 在 MySQL 上会表现为"索引没建、V2/V3 也没跑"，很难定位。
+--
+-- 现在索引统一由 FlywayMigrationRunner 通过 DbDialect 判断后创建：
+-- 先查 JDBC 元数据看索引是否存在，不存在才 CREATE，一套逻辑同时适配 H2 与 MySQL。
+-- 索引清单见 FlywayMigrationRunner#ensureIndexes。
+--
+-- 保留本文件（不删）是为了不打乱已迁移数据库的版本序列：
+-- 删掉它会让 Flyway 校验历史时发现"已完成版本缺失"而报错。
+SELECT 1;

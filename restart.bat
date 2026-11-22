@@ -12,6 +12,18 @@ if /I "%~1"=="/nobuild" set "SKIP_BUILD=1"
 if /I "%~1"=="-nobuild" set "SKIP_BUILD=1"
 if /I "%~1"=="nobuild" set "SKIP_BUILD=1"
 
+rem ---- 数据库 profile ----
+rem 用法：restart.bat            -> H2 文件库（默认）
+rem       restart.bat --mysql    -> MySQL
+rem       restart.bat --h2       -> 显式指定 H2
+rem       restart.bat --mysql /nobuild  -> 组合使用
+set "DB_PROFILE=h2"
+for %%A in (%*) do (
+  if /I "%%~A"=="--mysql" set "DB_PROFILE=mysql"
+  if /I "%%~A"=="--h2" set "DB_PROFILE=h2"
+  if /I "%%~A"=="mysql" set "DB_PROFILE=mysql"
+)
+
 set "JAVA_EXE="
 where java >nul 2>&1 && for /f "delims=" %%i in ('where java') do (
   if not defined JAVA_EXE set "JAVA_EXE=%%i"
@@ -53,6 +65,12 @@ set "PORT=8088"
 echo Java : %JAVA_EXE%
 echo Maven: %MVN_CMD%
 echo Port : %PORT%
+if /I "%DB_PROFILE%"=="mysql" (
+  echo DB   : MySQL  ^(profile=mysql^)
+  echo        host=%DB_HOST% port=%DB_PORT% db=%DB_NAME%
+) else (
+  echo DB   : H2 文件库  ^(profile=h2^)  目录 data\
+)
 echo.
 
 echo [1/3] Stopping existing instance...
@@ -107,7 +125,9 @@ if "%SKIP_BUILD%"=="1" (
 echo.
 
 echo [3/3] Starting...
-start "stock-review-system" "%JAVA_EXE%" -jar "%JAR%" --server.port=%PORT%
+rem 用 --spring.profiles.active 显式指定，不依赖环境变量，
+rem 避免上次设了 DB_PROFILE 没清、下次启动意外连错库。
+start "stock-review-system" "%JAVA_EXE%" -jar "%JAR%" --server.port=%PORT% --spring.profiles.active=%DB_PROFILE%
 
 set "WAIT=0"
 :wait_up

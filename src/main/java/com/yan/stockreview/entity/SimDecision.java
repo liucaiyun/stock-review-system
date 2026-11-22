@@ -41,8 +41,15 @@ public class SimDecision {
 
     private LocalDateTime decideTime;
 
-    /** 本轮触发方式：SCHEDULED / MANUAL */
-    @Column(length = 16)
+    /**
+     * 本轮触发方式：SCHEDULED / MANUAL
+     *
+     * <p>列名<b>必须</b>显式写成 {@code trigger_type}，不能沿用字段名 {@code trigger}：
+     * {@code TRIGGER} 是 MySQL 的保留字，Hibernate 默认生成的 DDL 不会给它加反引号，
+     * 于是建表语句在 MySQL 上直接语法错误（H2 不报错，所以只测 H2 发现不了）。
+     * 报错长这样：You have an error in your SQL syntax near 'trigger varchar(16)...'
+     */
+    @Column(name = "trigger_type", length = 16)
     private String trigger;
 
     /** AI / RULE / MIXED */
