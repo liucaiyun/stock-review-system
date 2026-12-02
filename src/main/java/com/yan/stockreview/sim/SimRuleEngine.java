@@ -44,13 +44,17 @@ public final class SimRuleEngine {
      * @param ma20       MA20
      * @param ma60       MA60
      * @param atr        ATR（用于定止损）
+     * @param skipReason 未发出 BUY 时的归因（分歧日/趋势门/差一票/无共振）；
+     *                   BUY 时为 null。由 {@link #evaluate} 在分支判定处同源计算，
+     *                   调用方直接读取，不允许再写一份「映射」
      */
     public record Verdict(
             int buyVotes, int sellVotes,
             List<String> bullNames, List<String> bearNames,
             boolean trendGate, boolean divergence,
             String signal, String detail,
-            double close, double ma20, double ma60, double atr
+            double close, double ma20, double ma60, double atr,
+            SkipAttribution.Reason skipReason
     ) {}
 
     /**
@@ -154,7 +158,30 @@ public final class SimRuleEngine {
         }
 
         return new Verdict(bull.size(), bear.size(), bull, bear, gate, divergence, signal, detail,
-                close[i], ma20[i], ma60[i], atr);
+                close[i], ma20[i], ma60[i], atr,
+                "BUY".equals(signal) ? null : skipReason(bull.size(), gate, divergence));
+    }
+
+    /**
+     * 「未发 BUY」的归因计算。唯一的真相源：只被 {@link #evaluate} 调用，
+     * 输入与分支判定完全相同（buyVotes / trendGate / divergence），
+     * 因此不存在「第二份必须保持一致的分支顺序」——以前那个会静默漂移的
+     * 映射副本已经删除。
+     *
+     * <p>包级可见，是为了让测试能直接守住这套映射，而不必构造 60 根 K 线
+     * 去跑完整 evaluate。
+     */
+    static SkipAttribution.Reason skipReason(int buyVotes, boolean trendGate, boolean divergence) {
+        if (buyVotes >= MIN_RESONANCE && divergence) {
+            return SkipAttribution.Reason.DIVERGENCE;
+        }
+        if (buyVotes >= MIN_RESONANCE && !trendGate) {
+            return SkipAttribution.Reason.TREND_GATE;
+        }
+        if (buyVotes == MIN_RESONANCE - 1) {
+            return SkipAttribution.Reason.NEAR_MISS;
+        }
+        return SkipAttribution.Reason.NO_RESONANCE;
     }
 
     /** 分歧日判定：振幅 > 8% 且实体 < 2% */

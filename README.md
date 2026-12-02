@@ -36,7 +36,117 @@
 | 执行偏差量化 | 用成交流水还原每一笔真实交易（含加仓），和交易计划逐项对账：追高入场、超过计划止损、亏损加仓**都折成钱**；输出「按计划执行 vs 违规」的期望值对照；并把「已执行止损」与真实卖出成交对账，抓出没有对应卖出的自报止损 |
 | 同花顺导入 | 导入客户端导出的成交明细 |
 | 实盘信号成绩单 | 每次打开今日复盘都把当天判断存一条（同一天重复刷新只更新），事后用真实走势对账：各结论的次日/5日命中率与平均收益。**这是唯一不能调参的验证**——回测能挑参数，实盘日志不能，所以它更能说明打法在你自己的自选上有没有方向性 |
+| 邮件通知 | **只发两类**：① 收盘日报（重点回答「今天为什么没买」：按归因把候选分成「趋势门未过 / 共振不足 / 分歧日 / 差一个共振」并给出最接近买点的几只）；② 模拟盘成交通知。破线提醒不发邮件，留在页面顶部横幅。QQ 邮箱 SMTP，授权码写入 `config/secret.properties`（不在 Git 里） |
+| 积存金模拟 | **独立账户 10 万**，按克买卖上海金（Au(T+D) 参考价），只有银行点差成本（无佣金/印花税），T+0，交易时间周一至周五 9:10–22:30。持仓、成交、日报与股票盘完全分开，**邮件也是独立通道**（标题带「【积存金】」，收件人可用 `stock.mail.gold.to` 单独指定） |
 
+### 配置外置与部署（改配置不用重新打包）
+
+**核心约定：所有需要你填的东西都放在 `config/secret.properties`，这个文件不进 Git。**
+
+```
+your-app/
+├── stock-review-system-1.0.0.jar
+└── config/
+    └── secret.properties     ← 改这里，重启 jar 生效
+```
+
+**为什么能这样**：`SecretConfigLocator` 在 Spring 启动前读取该文件并注册为标准属性源，
+位置在「系统环境变量之后、jar 内 application.properties 之前」。优先级从高到低：
+
+```
+命令行 --key=value  >  环境变量  >  jvm -Dkey=value
+  >  config/secret.properties  >  jar 内 application.properties（出厂默认）
+```
+
+所以：**日常配置放文件，临时覆盖用命令行**，两者互不干扰。
+
+**查找顺序**（先找到先用）：`<jar目录>/config/` → `<jar上一级>/config/` → `<工作目录>/config/` → `<工作目录>/`。
+把 jar 放在 `bin/` 或 `target/` 子目录里也能找到上一级的 config。
+
+**打包给另一台机器**
+```cmd
+package.bat
+```
+生成 `dist\stock-review-<日期>\`，内含 jar、config 模板、`start.bat`、`部署说明.txt`。整个文件夹拷过去，填好配置双击启动即可。
+
+### AI 供应商：DeepSeek / 火山方舟
+
+两家都兼容 OpenAI 协议，只需改 **base-url + model + api-key** 三样，代码不用动。
+系统按 base-url 自动识别供应商，界面会显示当前用的是哪家。
+
+| 供应商 | base-url | model 示例 |
+|---|---|---|
+| DeepSeek | `https://api.deepseek.com/chat/completions` | `deepseek-chat` |
+| 火山方舟 | `https://ark.cn-beijing.volces.com/api/v3/chat/completions` | `doubao-seed-2-1-pro-260915` 或接入点 `ep-xxxx` |
+
+⚠️ **换供应商必须同时换 model**。只改 url 不改 model 会返回 404 ——
+系统会在 `/api/sim/ai/test` 的 `configWarning` 里提前指出这个矛盾，不用等到下单失败才发现。
+
+火山方舟注意：模型需要先在控制台**开通**，否则同样报 404；深度思考模型响应较慢，建议把 `sim.ai.timeout-seconds` 调到 60。
+
+### 邮件通知怎么开（QQ 邮箱）
+
+邮件功能默认**关闭**，不配也能正常用系统。开四步：
+
+**1. 拿授权码**（不是登录密码）
+QQ 邮箱 → 设置 → 账户 → 开启「IMAP/SMTP 服务」→ 生成授权码（16 位）
+
+**2. 设环境变量**（Windows CMD）
+```cmd
+set MAIL_ENABLED=true
+set MAIL_USERNAME=你的QQ号@qq.com
+set MAIL_PASSWORD=上面生成的授权码
+set MAIL_TO=你的QQ号@qq.com
+```
+或者直接写进 `application.properties`（**不推荐**，聊天记录/截图会泄露）：
+```properties
+stock.mail.enabled=true
+spring.mail.username=你的QQ号@qq.com
+spring.mail.password=授权码
+stock.mail.to=你的QQ号@qq.com
+```
+
+**3. 重启服务，先验通道**
+```cmd
+curl -X POST http://127.0.0.1:8088/api/mail/test
+```
+返回 `{"sent":true}` 说明 SMTP 通了。QQ 邮箱可能进垃圾箱，记得把发件人加白名单。
+
+**4. 验日报排版**
+```cmd
+curl -X POST http://127.0.0.1:8088/api/mail/daily
+```
+不用等到 15:20 就能看到真实日报邮件。
+
+**5. 积存金是另一条通道（可选单独配）**
+
+积存金邮件默认跟随股票开关与收件人，但标题一律以「【积存金】」开头，和股票邮件不会混。
+想发到另一个邮箱（两路彻底分开）：
+
+```properties
+stock.mail.gold.to=你的黄金邮箱@qq.com
+```
+然后验证：
+```cmd
+curl -X POST http://127.0.0.1:8088/api/mail/gold/test
+curl -X POST http://127.0.0.1:8088/api/mail/gold/daily
+```
+也可以单独关掉/打开积存金邮件：`stock.mail.gold.enabled=true/false`（留空跟随 `stock.mail.enabled`）。
+
+**什么时候会收到**
+
+| 时机 | 内容 |
+|---|---|
+| 交易日 15:20 | 股票收盘日报，**首屏就是「今天为什么没买」** |
+| 模拟盘成交后（**约 5 秒内**；9:25–15:05 每 30 分钟轮询只作兜底） | 有买卖就发一封，按 orderId 去重，同一笔不重复；**每笔带买卖依据**：AI 决策标「依据（AI 判断）」，规则决策标「依据（规则信号）」+ 共振/趋势门或持仓风控原因，手工单标「理由（手工）」；再带**成交后仓位快照**（该票占总资产、账户总仓位、可用现金，成交时落库） |
+| 积存金成交后（**约 5 秒内**；9:10–22:35 每 10 分钟轮询只作兜底） | **独立通道**：标题「【积存金成交】」，发到 `stock.mail.gold.to`（未配则沿用股票收件人）；带下单时手写的「理由」和成交后仓位 |
+| 交易日 22:35（积存金 22:30 收盘后） | **积存金日报**：当天操作、点差成本、相对金价的超额 |
+
+**不发什么**：持仓破纪律线**不发邮件**。那是「需要你处理」的事，留在页面顶部横幅（每 60 秒轮询），避免邮件变成刷屏的告警流。
+
+**为什么不会刷屏**：告警按「类型+代码+价格一位小数」做指纹去重。股价继续跌会换指纹（值得再提醒），但原地不动不会重复发。
+
+---
 ### 运行与运维
 
 | 项 | 现状 |

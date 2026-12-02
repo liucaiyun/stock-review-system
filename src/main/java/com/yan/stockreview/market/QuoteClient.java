@@ -113,7 +113,9 @@ public class QuoteClient {
         this.suggestToken = suggestToken;
         this.klineStore = klineStore;
         this.klineCache = Caffeine.newBuilder()
-                .expireAfterWrite(6, TimeUnit.HOURS)
+                // 盘中最后一根是生长中的 bar，20 分钟过期保证决策用价和报价时点接近；
+                // 收盘后日 K 不变，6 小时长缓存（见 TradingCalendar.klineTtl）
+                .expireAfter(new TtlExpiry<String, List<KlineBar>>(TradingCalendar::klineTtl))
                 .maximumSize(400)
                 .build();
         this.suggestCache = Caffeine.newBuilder()

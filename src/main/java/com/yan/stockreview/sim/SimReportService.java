@@ -168,6 +168,40 @@ public class SimReportService {
         return reportRepo.save(report);
     }
 
+    /**
+     * 从当天的 HOLD 记录里取出「为什么不动」的真实归因。
+     *
+     * <p>取<b>最后一条</b>而不是第一条：一天 10 轮，最后一轮的口径最接近收盘时的真实状态。
+     * 如果当天没有任何带归因的 HOLD（例如全天都在买卖），返回 null 让调用方走兜底文案。
+     */
+    private String whyNotBought(List<SimDecision> decisions) {
+        if (decisions == null || decisions.isEmpty()) {
+            return null;
+        }
+        for (int i = decisions.size() - 1; i >= 0; i--) {
+            SimDecision d = decisions.get(i);
+            if ("HOLD".equals(d.getAction()) && d.getBasis() != null
+                    && d.getBasis().contains("只中：")) {
+                // basis 形如「全池 45 只，40 只中：趋势门未过 18、共振不足 12」，
+                // 去掉前缀「全池 N 只，」让正文更紧凑
+                String basis = d.getBasis();
+                String reason = d.getReason();
+                StringBuilder sb = new StringBuilder();
+                int idx = basis.indexOf("只中：");
+                sb.append(idx >= 0 ? basis.substring(idx) : basis);
+                if (reason != null && !reason.isBlank()) {
+                    // reason 里带「最接近买点：xxx」，拆出来单独成句更好读
+                    int near = reason.indexOf("最接近买点：");
+                    if (near >= 0) {
+                        sb.append("。").append(reason.substring(near));
+                    }
+                }
+                return sb.toString();
+            }
+        }
+        return null;
+    }
+
     private String buildSummary(LocalDate date, SimAccount account, double totalAsset, double cash,
                                 double positionValue, double dayPnl, double dayPnlPct, double totalReturnPct,
                                 double benchPct, int buyCount, int sellCount, List<SimDecision> decisions,
@@ -202,7 +236,12 @@ public class SimReportService {
         if (buyCount == 0 && sellCount == 0) {
             sb.append(String.format("今天没有成交。共决策 %d 次，其中 %d 次选择不操作。\n",
                     countRealDecisions(decisions), holdOnly));
-            sb.append("不操作也是决策：没有票同时满足「≥2 零件共振 + 趋势门 + 非分歧日」，按纪律空着。\n\n");
+            // 读当天最后一条 HOLD 的真实归因，而不是写一句每天都一样的套话。
+            // 这句话以前是硬编码的「没有票满足≥2共振+趋势门+非分歧日」——它永远成立，所以永远没有信息量。
+            String why = whyNotBought(decisions);
+            sb.append(why != null
+                    ? "为什么不动：" + why + "\n\n"
+                    : "不操作也是决策：候选池内没有票同时满足「≥2 零件共振 + 趋势门 + 非分歧日」，按纪律空着。\n\n");
         } else {
             sb.append(String.format("买入 %d 笔，卖出 %d 笔，共决策 %d 次（其中 %d 次不动）。\n",
                     buyCount, sellCount, countRealDecisions(decisions), holdOnly));

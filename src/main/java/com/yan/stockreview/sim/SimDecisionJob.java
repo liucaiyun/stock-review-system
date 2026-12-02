@@ -93,7 +93,7 @@ public class SimDecisionJob {
         }
     }
 
-    /** 盘前 9:00 预筛候选池，让开盘第一轮决策不用等选池 */
+    /** 盘前 9:00 预筛候选池并预热日 K 缓存，让开盘第一轮决策不用等选池和拉K线 */
     @Scheduled(cron = "0 0 9 * * MON-FRI", zone = "Asia/Shanghai")
     public void prewarmPool() {
         if (!enabled || !scheduleEnabled) {
@@ -104,7 +104,7 @@ public class SimDecisionJob {
         }
         try {
             int size = decisionService.prewarmPool(accountId);
-            log.info("盘前选池完成：{} 只", size);
+            log.info("盘前选池+K线预热完成：池 {} 只", size);
         } catch (Exception ex) {
             log.warn("盘前选池失败：{}", ex.getMessage());
         }

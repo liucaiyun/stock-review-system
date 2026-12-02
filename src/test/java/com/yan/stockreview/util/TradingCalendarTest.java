@@ -116,4 +116,17 @@ class TradingCalendarTest {
             assertTrue(d.getDayOfWeek().getValue() <= 5, d + " 是周末，不该出现在休市表");
         }
     }
+
+    @Test
+    void klineTtlBoundsStalenessWithinOneDecisionRound() {
+        // 盘中的最后一根 K 线是生长中的 bar：缓存必须在一轮决策（30 分钟）内过期，
+        // 否则决策用的价格和实时报价会有数小时的时点错配。
+        // 收盘后日 K 不再变化，应长缓存，避免每轮重复拉取。
+        java.time.Duration ttl = TradingCalendar.klineTtl();
+        if (TradingCalendar.isTradingNow()) {
+            assertTrue(ttl.toMinutes() <= 30, "盘中 K 线 TTL=" + ttl + "，staleness 不得超过一轮决策");
+        } else {
+            assertTrue(ttl.toHours() >= 1, "盘后日K不变，TTL=" + ttl + "，应至少 1 小时");
+        }
+    }
 }

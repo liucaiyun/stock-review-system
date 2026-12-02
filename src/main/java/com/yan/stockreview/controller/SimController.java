@@ -18,6 +18,7 @@ import com.yan.stockreview.sim.AShareRules;
 import com.yan.stockreview.sim.SimAiService;
 import com.yan.stockreview.sim.SimAuthService;
 import com.yan.stockreview.sim.SimDecisionService;
+import com.yan.stockreview.sim.SimDecideLauncher;
 import com.yan.stockreview.sim.SimMaintenanceService;
 import com.yan.stockreview.sim.SimPoolService;
 import com.yan.stockreview.sim.SimReportService;
@@ -67,6 +68,7 @@ public class SimController {
     private final SimReportRepository reportRepo;
     private final SimMaintenanceService maintenanceService;
     private final QuoteClient quoteClient;
+    private final SimDecideLauncher decideLauncher;
 
     public SimController(SimAuthService authService,
                          SimDecisionService decisionService,
@@ -81,7 +83,8 @@ public class SimController {
                          SimCandidateRepository candidateRepo,
                          SimReportRepository reportRepo,
                          SimMaintenanceService maintenanceService,
-                         QuoteClient quoteClient) {
+                         QuoteClient quoteClient,
+                         SimDecideLauncher decideLauncher) {
         this.authService = authService;
         this.decisionService = decisionService;
         this.tradingService = tradingService;
@@ -96,6 +99,7 @@ public class SimController {
         this.reportRepo = reportRepo;
         this.maintenanceService = maintenanceService;
         this.quoteClient = quoteClient;
+        this.decideLauncher = decideLauncher;
     }
 
     // ---------- 认证 ----------
@@ -253,6 +257,10 @@ public class SimController {
         }
         List<SimCandidate> list = poolService.ensurePool(s.accountId(), refresh);
         List<Map<String, Object>> rows = new ArrayList<>();
+        // 行业聚合：后端算一次，前端直接渲染。
+        // 放前端算的话，"每个行业几只 / 共几个行业 / 最大集中度"这类数字容易和实际不一致，
+        // 尤其是降级模式（行业缺失）时口径会各算各的。
+        Map<String, Integer> industryCount = new LinkedHashMap<>();
         for (SimCandidate c : list) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("code", c.getCode());
@@ -269,8 +277,31 @@ public class SimController {
             m.put("selectReason", c.getSelectReason());
             m.put("poolDate", c.getPoolDate());
             rows.add(m);
+
+            String ind = (c.getIndustry() == null || c.getIndustry().isBlank())
+                    ? "未分类" : c.getIndustry();
+            industryCount.merge(ind, 1, Integer::sum);
         }
-        return ResponseEntity.ok(Map.of("size", rows.size(), "items", rows));
+        // 行业列表按只数降序、同数按名称排序，方便前端直接按此顺序分组
+        List<Map<String, Object>> industries = new ArrayList<>();
+        industryCount.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .forEach(e -> {
+                    Map<String, Object> im = new LinkedHashMap<>();
+                    im.put("name", e.getKey());
+                    im.put("count", e.getValue());
+                    industries.add(im);
+                });
+        int maxPerIndustry = industryCount.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("size", rows.size());
+        body.put("industryCount", industryCount.size());
+        body.put("maxPerIndustry", maxPerIndustry);
+        body.put("industries", industries);
+        body.put("items", rows);
+        return ResponseEntity.ok(body);
     }
 
     /** 单只票的规则判断（不交易，只看信号），用于池里点开看详情 */
@@ -315,29 +346,69 @@ public class SimController {
 
     // ---------- 决策 ----------
 
-    /** 手动触发一轮决策（模拟 30 分钟定时的那一次） */
+    /**
+     * 手动触发一轮决策（模拟 30 分钟定时的那一次）。
+     *
+     * <p>默认异步：立即返回 roundId（HTTP 202），用 GET /decide/result/{roundId} 轮询。
+     * 冷启动首轮要几分钟，同步等待必然超时。旧脚本如需同步行为，传 ?sync=true。
+     */
     @PostMapping("/decide")
     public ResponseEntity<Map<String, Object>> decide(
-            @RequestHeader(value = "X-Sim-Token", required = false) String token) {
+            @RequestHeader(value = "X-Sim-Token", required = false) String token,
+            @RequestParam(defaultValue = "false") boolean sync) {
         SimAuthService.Session s = authService.verify(token);
         if (s == null) {
             return unauthorized();
         }
+        if (!sync) {
+            String roundId = decideLauncher.submit(s.accountId());
+            return ResponseEntity.accepted()
+                    .body(Map.of("roundId", roundId, "status", "RUNNING"));
+        }
         try {
             SimDecisionService.RoundResult r = decisionService.runRound(s.accountId(), false);
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("ran", r.ran());
-            m.put("skippedReason", r.skippedReason());
-            m.put("scanned", r.scanned());
-            m.put("buyCount", r.buyCount());
-            m.put("sellCount", r.sellCount());
-            m.put("holdCount", r.holdCount());
-            m.put("actions", r.actions());
-            m.put("elapsedMs", r.elapsedMs());
-            return ResponseEntity.ok(m);
+            return ResponseEntity.ok(roundResultToMap(r));
         } catch (Exception ex) {
             return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
         }
+    }
+
+    /** 轮询手动决策任务的结果 */
+    @GetMapping("/decide/result/{roundId}")
+    public ResponseEntity<Map<String, Object>> decideResult(
+            @RequestHeader(value = "X-Sim-Token", required = false) String token,
+            @PathVariable String roundId) {
+        SimAuthService.Session s = authService.verify(token);
+        if (s == null) {
+            return unauthorized();
+        }
+        SimDecideLauncher.TaskSnapshot snap = decideLauncher.poll(roundId);
+        if (snap == null) {
+            return ResponseEntity.status(404).body(Map.of("message", "任务不存在或已过期：" + roundId));
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("roundId", snap.roundId());
+        m.put("status", snap.status());
+        if ("DONE".equals(snap.status())) {
+            m.put("result", roundResultToMap(snap.result()));
+        }
+        if (snap.error() != null) {
+            m.put("error", snap.error());
+        }
+        return ResponseEntity.ok(m);
+    }
+
+    private static Map<String, Object> roundResultToMap(SimDecisionService.RoundResult r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ran", r.ran());
+        m.put("skippedReason", r.skippedReason());
+        m.put("scanned", r.scanned());
+        m.put("buyCount", r.buyCount());
+        m.put("sellCount", r.sellCount());
+        m.put("holdCount", r.holdCount());
+        m.put("actions", r.actions());
+        m.put("elapsedMs", r.elapsedMs());
+        return m;
     }
 
     /** 决策时间线（含不操作记录） */
@@ -421,6 +492,11 @@ public class SimController {
             m.put("totalFee", o.getTotalFee());
             m.put("netCashFlow", o.getNetCashFlow());
             m.put("realizedPnl", o.getRealizedPnl());
+            m.put("cashAfter", o.getCashAfter());
+            m.put("totalAssetAfter", o.getTotalAssetAfter());
+            m.put("codeValueAfter", o.getCodeValueAfter());
+            m.put("codePctAfter", o.getCodePctAfter());
+            m.put("positionPctAfter", o.getPositionPctAfter());
             m.put("source", o.getSource());
             m.put("note", o.getNote());
             rows.add(m);
@@ -445,15 +521,20 @@ public class SimController {
             String code = String.valueOf(body.get("code")).trim();
             String direction = String.valueOf(body.get("direction")).toUpperCase();
             double shares = Double.parseDouble(String.valueOf(body.get("shares")));
+            // 可选理由：会写进成交记录和成交通知邮件，方便事后复盘「当时为什么动」
+            String note = body.get("note") == null ? "" : String.valueOf(body.get("note")).trim();
+            if (note.isEmpty()) {
+                note = "手工下单";
+            }
             var parsed = com.yan.stockreview.market.MarketCodeUtil.parse(code);
 
             SimTradingService.Fill fill;
             if ("BUY".equals(direction)) {
                 String name = quoteClient.fetchName(parsed.secid());
                 fill = tradingService.buy(s.accountId(), parsed.code(), name, parsed.secid(),
-                        shares, "MANUAL", null, "手工下单");
+                        shares, "MANUAL", null, note);
             } else if ("SELL".equals(direction)) {
-                fill = tradingService.sell(s.accountId(), parsed.code(), shares, "MANUAL", null, "手工下单");
+                fill = tradingService.sell(s.accountId(), parsed.code(), shares, "MANUAL", null, note);
             } else {
                 return ResponseEntity.badRequest().body(Map.of("message", "方向只能是 BUY 或 SELL"));
             }
@@ -592,6 +673,9 @@ public class SimController {
         m.put("detail", hc.detail());
         m.put("keySource", aiService.keySource());
         m.put("model", aiService.modelName());
+        // 供应商与配置一致性：避免「换了 url 忘了改 model」这类难排查的错配
+        m.put("provider", aiService.providerLabel());
+        m.put("configWarning", aiService.configWarning());
         return ResponseEntity.ok(m);
     }
 

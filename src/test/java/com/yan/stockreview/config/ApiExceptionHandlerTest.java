@@ -67,6 +67,21 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
+    void missingRequestBodyIs400NotServerError() {
+        // 漏传 body / Content-Type 写错 / JSON 不合法 → 都是调用方问题，应 400
+        Exception ex = new org.springframework.http.converter.HttpMessageNotReadableException(
+                "Required request body is missing", (org.springframework.http.HttpInputMessage) null);
+        assertEquals(HttpStatus.BAD_REQUEST, handler.badRequestDetail(ex).getStatusCode());
+    }
+
+    @Test
+    void missingRequestParameterIs400() {
+        Exception ex = new org.springframework.web.bind.MissingServletRequestParameterException(
+                "token", "String");
+        assertEquals(HttpStatus.BAD_REQUEST, handler.badRequestDetail(ex).getStatusCode());
+    }
+
+    @Test
     void clientAbortIsNotTreatedAsServerFault() {
         // 客户端断连会被包好几层，异常链里才看得到原因
         Exception wrapped = new RuntimeException("ServletOutputStream failed to flush",

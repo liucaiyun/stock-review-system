@@ -145,6 +145,17 @@ public final class TradingCalendar {
         return isTradingNow() ? Duration.ofSeconds(45) : Duration.ofMinutes(10);
     }
 
+    /**
+     * 日 K 缓存时效：盘中 20 分钟，收盘后 6 小时。
+     *
+     * <p>盘中的最后一根 K 线是<b>正在生长的当日 bar</b>，用早盘缓存意味着决策依据的
+     * 价格和实时报价存在几个小时的时点错配；20 分钟保证 staleness 不超过一轮决策。
+     * 收盘后日 K 不再变化，可以长缓存——这是原来固定 6 小时唯一正确的时段。
+     */
+    public static Duration klineTtl() {
+        return isTradingNow() ? Duration.ofMinutes(20) : Duration.ofHours(6);
+    }
+
     /** 从 date 之后的第一个交易日（用于「下一交易日提醒」）。 */
     public static LocalDate nextTradingDay(LocalDate date) {
         LocalDate d = date.plusDays(1);

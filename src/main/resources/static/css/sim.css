@@ -303,3 +303,167 @@ button.btn.ghost:hover {
   .tl-body::before { left: -19px; }
   .header-badges { width: 100%; margin-left: 0; }
 }
+
+/* ============================================================
+   候选池：行业分组 / 折叠 / 筛选标签
+   ============================================================ */
+
+/* ---- 行业筛选标签 ---- */
+.ind-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.ind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text2);
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all .16s var(--ease);
+}
+.ind-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.ind-chip b {
+  font-weight: 600;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+.ind-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.ind-chip.active b { color: rgba(255, 255, 255, .8); }
+
+/* ---- 行业分组 ---- */
+.pool-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.pool-group:last-child { margin-bottom: 0; }
+
+.pool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  user-select: none;
+  background: var(--fill);
+  transition: background .14s var(--ease);
+}
+.pool-group-head:hover { background: #eef1f7; }
+
+.pg-arrow {
+  font-size: 11px;
+  color: var(--text3);
+  transition: transform .18s var(--ease);
+  transform: rotate(0deg);
+  flex-shrink: 0;
+}
+/* 折叠时箭头转 90 度朝右 */
+.pool-group.collapsed .pg-arrow { transform: rotate(-90deg); }
+
+.pg-name { font-weight: 600; font-size: 14px; color: var(--text); }
+.pg-count {
+  font-size: 12px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+.pg-sum {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pool-group-body {
+  /* 折叠用 max-height 而不是 display:none，这样能保留 DOM 状态、展开时不用重渲染 */
+  max-height: 3000px;
+  overflow: hidden;
+  transition: max-height .22s var(--ease);
+}
+.pool-group.collapsed .pool-group-body { max-height: 0; }
+
+/* 分组内的表格去掉外边框，避免和分组框套娃 */
+.pool-group-body .table-wrap {
+  border: none;
+  border-radius: 0;
+}
+.pool-group-body table { margin: 0; }
+
+/* ---- 信号弹窗 ---- */
+.dialog-mask {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 24, 40, .42);
+  z-index: 900;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  backdrop-filter: blur(2px);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86vh;
+  overflow: auto;
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow: 0 24px 64px rgba(16, 24, 40, .18);
+  padding: 20px 22px;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.dialog-head b { font-size: 15px; }
+
+.dialog-body { min-height: 80px; }
+
+/* 弹窗里的 rule-row 三列布局：标签 / 值 / 补充说明 */
+.dialog .rule-row span:last-child {
+  margin-left: auto;
+  font-size: 12px;
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+  .pg-sum { display: none; }
+  .dialog { padding: 16px; }
+}
+
+/* ============================================================
+   积存金页：金色标识，和股票页的蓝色主色区分
+   ============================================================ */
+.kpi .v.gold-price { color: #b06b00; }
+
+.gold-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gold-quick .btn { padding: 4px 10px; }
+

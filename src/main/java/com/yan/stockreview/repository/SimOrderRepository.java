@@ -23,4 +23,8 @@ public interface SimOrderRepository extends JpaRepository<SimOrder, Long> {
 
     @Query("select coalesce(sum(o.totalFee), 0) from SimOrder o where o.accountId = ?1")
     Double sumFee(Long accountId);
+
+    /** 某账户累计已实现盈亏（积存金账户用来显示「赎回赚了多少」） */
+    @Query("select coalesce(sum(o.realizedPnl), 0) from SimOrder o where o.accountId = ?1")
+    Double sumRealizedPnl(Long accountId);
 }

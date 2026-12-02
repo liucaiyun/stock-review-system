@@ -10,10 +10,13 @@ import com.yan.stockreview.repository.SimOrderRepository;
 import com.yan.stockreview.repository.SimPositionRepository;
 import com.yan.stockreview.util.TradingCalendar;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,15 +37,18 @@ public class SimTradingService {
     private final SimPositionRepository positionRepo;
     private final SimOrderRepository orderRepo;
     private final QuoteClient quoteClient;
+    private final ApplicationEventPublisher events;
 
     public SimTradingService(SimAccountRepository accountRepo,
                              SimPositionRepository positionRepo,
                              SimOrderRepository orderRepo,
-                             QuoteClient quoteClient) {
+                             QuoteClient quoteClient,
+                             ApplicationEventPublisher events) {
         this.accountRepo = accountRepo;
         this.positionRepo = positionRepo;
         this.orderRepo = orderRepo;
         this.quoteClient = quoteClient;
+        this.events = events;
     }
 
     /** 撮合结果：成功带订单，失败带原因。 */
@@ -142,7 +148,8 @@ public class SimTradingService {
         }
 
         // 扣现金（netCashFlow 为负）
-        account.setCash(round2(cash + cost.netCashFlow()));
+        double cashAfter = round2(cash + cost.netCashFlow());
+        account.setCash(cashAfter);
         accountRepo.save(account);
 
         // 持仓加权成本合并
@@ -193,7 +200,9 @@ public class SimTradingService {
         order.setSource(source);
         order.setDecisionId(decisionId);
         order.setNote(note);
+        applySnapshot(order, snapshot(accountId, cashAfter, code, price));
         orderRepo.save(order);
+        publishFilled(accountId);
         return new Fill(true, order, null);
     }
 
@@ -244,7 +253,8 @@ public class SimTradingService {
         double soldCost = round2(costPerShare * sellShares);
         double realized = round2(-cost.netCashFlow() - soldCost);
 
-        account.setCash(round2(nz(account.getCash()) + cost.netCashFlow()));
+        double cashAfter = round2(nz(account.getCash()) + cost.netCashFlow());
+        account.setCash(cashAfter);
         accountRepo.save(account);
 
         double remain = round4(totalShares - sellShares);
@@ -277,9 +287,78 @@ public class SimTradingService {
         order.setSource(source);
         order.setDecisionId(decisionId);
         order.setNote(note);
+        applySnapshot(order, snapshot(accountId, cashAfter, code, price));
         orderRepo.save(order);
+        publishFilled(accountId);
         return new Fill(true, order, null);
     }
+
+    /**
+     * 通知邮件任务：有新成交，立刻检查一次（不等下一个轮询窗口）。
+     *
+     * <p>事件发布失败不能影响成交本身——成交已经落库，邮件少一封可以补，
+     * 交易回滚不行。
+     */
+    private void publishFilled(Long accountId) {
+        try {
+            events.publishEvent(new SimOrderFilledEvent(accountId));
+        } catch (Exception ex) {
+            log.debug("成交通知事件发布失败（不影响成交）：{}", ex.getMessage());
+        }
+    }
+
+    // ---------- 成交后仓位快照 ----------
+
+    /**
+     * 成交后的仓位快照（现金、总资产、该票市值与占比、总仓位）。
+     *
+     * <p>为什么要当场记：邮件可能延迟半小时才发，期间又成交了别的单，
+     * 事后再算的「仓位」已经不是这笔交易当时的处境。复盘问的是「我买它的时候，
+     * 它已经占了我多少钱」，只有成交那一刻的快照能回答。
+     *
+     * <p>估值优先用实时价；取不到行情时用成本价兜底，并只影响这一次快照的精度，
+     * 不影响成交本身。
+     */
+    private Snapshot snapshot(Long accountId, double cashAfter, String tradedCode, double tradedPrice) {
+        List<SimPosition> positions = positionRepo.findByAccountIdOrderByCodeAsc(accountId);
+        Map<String, Double> prices = new HashMap<>();
+        List<String> secids = positions.stream().map(SimPosition::getSecid)
+                .filter(s -> s != null && !s.isBlank()).distinct().toList();
+        if (!secids.isEmpty()) {
+            try {
+                for (QuoteSnapshot q : quoteClient.fetchQuotes(secids)) {
+                    if (q != null && q.code() != null && q.price() != null && q.price() > 0) {
+                        prices.put(q.code(), q.price());
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("仓位快照取价失败，用成本价兜底：{}", ex.getMessage());
+            }
+        }
+        double positionValue = 0;
+        double codeValue = 0;
+        for (SimPosition p : positions) {
+            double px = p.getCode() != null && p.getCode().equals(tradedCode) && tradedPrice > 0
+                    ? tradedPrice
+                    : prices.getOrDefault(p.getCode(), nz(p.getCostPrice()));
+            double v = px * nz(p.getShares());
+            positionValue += v;
+            if (p.getCode() != null && p.getCode().equals(tradedCode)) {
+                codeValue = v;
+            }
+        }
+        return new Snapshot(cashAfter, cashAfter + positionValue, positionValue, codeValue);
+    }
+
+    private void applySnapshot(SimOrder order, Snapshot s) {
+        order.setCashAfter(round2(s.cash()));
+        order.setTotalAssetAfter(round2(s.totalAsset()));
+        order.setCodeValueAfter(round2(s.codeValue()));
+        order.setCodePctAfter(s.totalAsset() > 0 ? round2(s.codeValue() / s.totalAsset() * 100) : 0);
+        order.setPositionPctAfter(s.totalAsset() > 0 ? round2(s.positionValue() / s.totalAsset() * 100) : 0);
+    }
+
+    private record Snapshot(double cash, double totalAsset, double positionValue, double codeValue) {}
 
     // ---------- 涨跌停判定 ----------
 

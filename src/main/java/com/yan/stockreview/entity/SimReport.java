@@ -82,6 +82,14 @@ public class SimReport {
     /** 当日相对沪深300 的超额（%） */
     private Double excessPct;
 
+    /**
+     * 积存金报告专用：生成时的上海金参考价（元/克）。
+     *
+     * <p>为什么存价格而不是直接存涨跌幅：行情源（新浪 gds_AUTD）没有可靠的「昨收」字段，
+     * 与其猜解析位，不如把自己的收盘价记下来，下一个报告日拿它算涨跌——口径可对账。
+     */
+    private Double goldPrice;
+
     /** 市场环境一句话 */
     @Column(length = 300)
     private String marketNote;
@@ -143,6 +151,8 @@ public class SimReport {
     public void setExcessPct(Double excessPct) { this.excessPct = excessPct; }
     public String getMarketNote() { return marketNote; }
     public void setMarketNote(String marketNote) { this.marketNote = marketNote; }
+    public Double getGoldPrice() { return goldPrice; }
+    public void setGoldPrice(Double goldPrice) { this.goldPrice = goldPrice; }
     public String getSummary() { return summary; }
     public void setSummary(String summary) { this.summary = summary; }
     public String getOutlook() { return outlook; }

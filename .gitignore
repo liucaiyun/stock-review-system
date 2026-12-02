@@ -35,3 +35,6 @@ config/local.properties
 
 # 临时草稿目录（AI 工具调用的中间结果，不是项目产物）
 .laji/
+
+# 发布包产物（含 60MB jar，不进仓库）
+dist/

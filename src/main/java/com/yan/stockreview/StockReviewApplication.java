@@ -8,17 +8,24 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 股票复盘系统入口。启动后访问 http://localhost:8088
+ *
+ * <p><b>配置外置</b>：{@code config/secret.properties} 会在 Spring 启动时注册为属性源，
+ * 所以「改配置不用重新打包」——把 jar 和 config 目录一起拷到目标机器，
+ * 改 config 里的文件，重启 jar 即可生效。
  */
 @SpringBootApplication
 @EnableScheduling
 public class StockReviewApplication {
+
     public static void main(String[] args) {
-        // 必须最先执行：读取 config/secret.properties 并注入系统属性。
-        // 系统属性优先级高于 jar 内的 application.properties，能盖掉那里的空占位。
-        // 不用 spring.config.import 是因为它对相对路径/占位符的解析时机不可控，
-        // 从非项目目录启动时会静默读不到（详见 SecretConfigLocator 的注释）。
-        SecretConfigLocator.load();
+        // 时区必须先设：后面所有 LocalDate/LocalDateTime 都依赖它
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
-        SpringApplication.run(StockReviewApplication.class, args);
+
+        SpringApplication app = new SpringApplication(StockReviewApplication.class);
+        // 在 Spring 准备好环境、但还没创建任何 bean 时挂上外部配置源。
+        // 用 initializers 而不是在 run() 之后设置：bean 创建时就要读到配置，
+        // 晚了会导致 @Value 注入到默认值。
+        app.addInitializers(ctx -> SecretConfigLocator.attachTo(ctx.getEnvironment()));
+        app.run(args);
     }
 }

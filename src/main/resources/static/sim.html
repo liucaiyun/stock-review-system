@@ -54,6 +54,7 @@
 
 <nav>
   <button class="active" data-page="overview" onclick="showPage('overview')">资产概览</button>
+  <button data-page="gold" onclick="showPage('gold')">积存金</button>
   <button data-page="pool" onclick="showPage('pool')">候选池</button>
   <button data-page="orders" onclick="showPage('orders')">成交记录</button>
   <button data-page="timeline" onclick="showPage('timeline')">决策时间线</button>
@@ -107,6 +108,12 @@
       </div>
       <div class="row" style="margin-top:10px">
         <div>
+          <label>理由（可选，会写进成交邮件）</label>
+          <input id="moNote" placeholder="如：回踩 MA20 加仓 / 跌破止损">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div>
           <button class="btn primary" onclick="manualOrder()">提交</button>
         </div>
       </div>
@@ -119,12 +126,105 @@
   </div>
 </div>
 
+<!-- ---------- 积存金（独立账户） ---------- -->
+<div id="gold" class="page">
+  <div class="card">
+    <h2>积存金账户
+      <div class="right">
+        <span class="hint" id="goldUpdateTime"></span>
+        <button class="btn secondary sm" onclick="loadGold()">刷新</button>
+      </div>
+    </h2>
+    <div class="kpis" id="goldKpis"></div>
+    <div class="hint" id="goldNote"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>买入 / 赎回</h2>
+      <div class="row">
+        <div>
+          <label>方向</label>
+          <select id="goDir" onchange="renderGoldCostHint()">
+            <option value="BUY">买入</option>
+            <option value="SELL">赎回</option>
+          </select>
+        </div>
+        <div>
+          <label>克数（整克）</label>
+          <input id="goGrams" type="number" min="1" step="1" placeholder="1" oninput="renderGoldCostHint()">
+        </div>
+        <div>
+          <label>参考价（元/克）</label>
+          <input id="goRefPrice" disabled>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="gold-quick">
+          <button class="btn ghost sm" onclick="goldQuick(1)">1 克</button>
+          <button class="btn ghost sm" onclick="goldQuick(5)">5 克</button>
+          <button class="btn ghost sm" onclick="goldQuick(10)">10 克</button>
+          <button class="btn ghost sm" onclick="goldQuick(50)">50 克</button>
+          <button class="btn ghost sm" onclick="goldSellAll()">全部赎回</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div style="flex:1">
+          <label>理由（可选，会写进积存金邮件）</label>
+          <input id="goNote" placeholder="如：定投加仓 / 逢跌补仓 / 止盈赎回">
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div><button class="btn primary" onclick="goldOrder()">提交</button></div>
+      </div>
+      <div class="hint" id="goldCostHint">按上海金参考价 ± 点差成交</div>
+    </div>
+
+    <div class="card">
+      <h2>积存金持仓</h2>
+      <div id="goldPosBox"></div>
+      <div class="hint" id="goldPosHint"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>积存金成交
+      <div class="right">
+        <input type="date" id="goldOrderDate" style="width:160px" onchange="loadGoldOrders()">
+        <button class="btn secondary sm" onclick="loadGoldOrders()">刷新</button>
+      </div>
+    </h2>
+    <div class="hint" id="goldFeeSummary"></div>
+    <div class="table-wrap" id="goldOrderBox"></div>
+  </div>
+
+  <div class="card">
+    <h2>积存金日报
+      <div class="right">
+        <button class="btn secondary sm" onclick="goldGenerateReport()">生成今日报告</button>
+      </div>
+    </h2>
+    <div id="goldReportList"></div>
+    <div id="goldReportDetail" class="report-text" style="display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--border)"></div>
+  </div>
+
+  <div class="card">
+    <h2>积存金规则</h2>
+    <div id="goldRulesBox" class="rules-list"></div>
+    <p class="hint" style="margin-bottom:0">
+      积存金账户与股票模拟盘<b>资金完全独立</b>：这里初始 10 万，买卖不影响股票账户的现金与持仓；
+      邮件也是独立通道（标题以「【积存金】」开头），收件人可用 <code>stock.mail.gold.to</code> 单独指定。
+    </p>
+  </div>
+</div>
+
 <!-- ---------- 候选池 ---------- -->
 <div id="pool" class="page">
   <div class="card">
     <h2>今日候选池
       <div class="right">
-        <span class="hint" id="poolMeta"></span>
+        <span class="hint" id="poolDateText"></span>
+        <button class="btn secondary sm" onclick="toggleAllGroups()" id="poolToggleBtn" style="display:none">全部折叠</button>
         <button class="btn secondary sm" onclick="loadPool(true)">重新筛选</button>
       </div>
     </h2>
@@ -132,7 +232,35 @@
       从全 A 约 5900 只中，按「市值 ≥ 200 亿 + ROE ≥ 8% + 必须盈利 + 成交额 ≥ 1 亿 + 行业内市值前 3」筛出。
       单行业最多 2 只，避免同涨同跌的伪分散。重新筛选会打行情源接口，建议每天只做一次。
     </p>
-    <div class="table-wrap" id="poolBox"></div>
+    <div class="kpis" id="poolKpis"></div>
+  </div>
+
+  <div class="card" id="poolIndustryCard" style="display:none">
+    <h2>板块分布
+      <div class="right"><span class="hint">点行业只看该板块，再点取消</span></div>
+    </h2>
+    <div class="ind-chips" id="poolChips"></div>
+  </div>
+
+  <div class="card">
+    <h2>按行业分组
+      <div class="right"><span class="hint" id="poolGroupMeta"></span></div>
+    </h2>
+    <div id="poolBox"></div>
+  </div>
+</div>
+
+<!-- 单只票信号弹窗 -->
+<div id="scanDialog" class="dialog-mask" onclick="if(event.target===this)closeScan()">
+  <div class="dialog">
+    <div class="dialog-head">
+      <b>规则信号详情</b>
+      <button class="btn secondary sm" onclick="closeScan()">关闭</button>
+    </div>
+    <div id="scanResult" class="dialog-body"></div>
+    <div class="hint" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+      只反映当前技术面，不含基本面。是否建仓仍需池子的基本面筛选 + 纪律线约束。
+    </div>
   </div>
 </div>
 
@@ -216,7 +344,11 @@
       重置会清空模拟盘的持仓、订单、决策记录、候选池和报告，资金恢复到初始本金。
       <b>不会碰你的真实持仓和自选股</b>。历史记录是检验纪律的唯一样本，删掉补不回来，请确认后再操作。
     </p>
-    <button class="btn danger sm" onclick="resetAccount()">重置模拟盘</button>
+    <div class="row">
+      <div><button class="btn danger sm" onclick="resetAccount()">重置模拟盘</button></div>
+      <div><button class="btn danger sm" onclick="resetGoldAccount()">重置积存金</button></div>
+    </div>
+    <div class="hint">积存金是独立账户：重置积存金只清它的克数持仓/成交/日报，不影响股票盘；反过来也一样。</div>
   </div>
 </div>
 
@@ -331,7 +463,19 @@ function showPage(id) {
   document.getElementById(id).classList.add('active');
   window.scrollTo(0, 0);
   if (id === 'overview') loadOverview();
-  if (id === 'pool') loadPool(false);
+  if (id === 'gold') {
+    setDefaultDate('goldOrderDate');
+    loadGold();
+    loadGoldOrders();
+    loadGoldReports();
+    loadGoldRules();
+  }
+  if (id === 'pool') {
+    // 每次进入页面都清掉筛选：否则上次点了某个行业，这次进来只看到几只，
+    // 会以为池子变小了。折叠状态保留（那是用户的浏览偏好，不是临时筛选）。
+    poolFilterIndustry = null;
+    loadPool(false);
+  }
   if (id === 'orders') { setDefaultDate('orderDate'); loadOrders(); }
   if (id === 'timeline') { setDefaultDate('tlDate'); loadTimeline(); }
   if (id === 'reports') loadReports();
@@ -435,42 +579,296 @@ function renderPositions(d) {
 
 /* ---------- 候选池 ---------- */
 
+// 当前筛选的行业（null = 全部）
+let poolFilterIndustry = null;
+// 折叠状态：记住用户手动折叠了哪些行业，切换筛选/刷新时不丢
+let poolCollapsed = new Set();
+// 最近一次加载的数据，筛选用，避免重复请求
+let poolData = null;
+
 async function loadPool(refresh) {
   const box = document.getElementById('poolBox');
   box.innerHTML = '<div class="loading"><span class="spinner"></span> 正在筛选（首次约需 20-40 秒）…</div>';
+  document.getElementById('poolKpis').innerHTML = '';
   try {
     const d = await api('/pool?refresh=' + (refresh ? 'true' : 'false'));
+    poolData = d;
     const items = d.items || [];
-    document.getElementById('poolMeta').textContent =
-      items.length ? (items.length + ' 只 · ' + (items[0].poolDate || '')) : '';
     if (!items.length) {
+      document.getElementById('poolKpis').innerHTML = '';
+      document.getElementById('poolIndustryCard').style.display = 'none';
+      document.getElementById('poolToggleBtn').style.display = 'none';
       box.innerHTML = '<div class="empty">候选池为空。<br>可能是行情接口被限流，稍后点「重新筛选」再试。</div>';
       return;
     }
-    let html = `<table><thead><tr>
-      <th>代码</th><th>名称</th><th>行业</th><th>行业排名</th><th>市值(亿)</th>
-      <th>PE</th><th>PB</th><th>ROE</th><th>净利同比</th><th>评分</th><th>入选理由</th>
-    </tr></thead><tbody>`;
-    for (const c of items) {
-      html += `<tr>
-        <td>${c.code}</td>
-        <td>${c.name || ''}</td>
-        <td>${c.industry || '-'}</td>
-        <td>${c.industryRank || '-'}${c.industryPeerCount ? '/' + c.industryPeerCount : ''}</td>
-        <td>${c.totalMarketCap ? money(c.totalMarketCap / 1e8) : '-'}</td>
-        <td>${c.pe != null ? num(c.pe) : '-'}</td>
-        <td>${c.pb != null ? num(c.pb) : '-'}</td>
-        <td>${c.roe != null ? c.roe + '%' : '-'}</td>
-        <td class="${c.profitGrowth>0?'up':(c.profitGrowth<0?'down':'')}">${c.profitGrowth != null ? signed(c.profitGrowth) + '%' : '-'}</td>
-        <td><b>${c.score != null ? c.score : '-'}</b></td>
-        <td class="sub">${c.selectReason || ''}</td>
-      </tr>`;
-    }
-    html += '</tbody></table>';
-    box.innerHTML = html;
+    renderPoolKpis(d);
+    renderPoolChips(d);
+    renderPoolGroups(d);
   } catch (ex) {
-    box.innerHTML = '<div class="empty">' + ex.message + '</div>';
+    box.innerHTML = '<div class="empty">' + escapeHtml(ex.message) + '</div>';
   }
+}
+
+/** 顶部数字概览：让"多少条"一眼看到，而不是挤在角落的小字里 */
+function renderPoolKpis(d) {
+  const items = d.items || [];
+  const poolDate = items[0] && items[0].poolDate ? items[0].poolDate : '';
+  document.getElementById('poolDateText').textContent = poolDate;
+
+  // 平均分：用来看池子整体质量，比单看每只票的分数更直观
+  const scored = items.filter(x => x.score != null);
+  const avgScore = scored.length
+    ? (scored.reduce((s, x) => s + x.score, 0) / scored.length) : null;
+
+  // 行业集中度：只数最多的行业占全池比例。
+  // 这个数字有意义——超过 30% 说明"分散"其实没做到，同涨同跌风险高。
+  const maxCount = d.maxPerIndustry || 0;
+  const concentration = items.length ? (maxCount / items.length * 100) : 0;
+  const concCls = concentration > 30 ? 'warn' : '';
+
+  document.getElementById('poolKpis').innerHTML = `
+    <div class="kpi"><div class="n">入选股票</div>
+      <div class="v">${items.length}<span style="font-size:14px;font-weight:500;color:var(--text3)"> 只</span></div>
+      <div class="l">${poolDate}</div></div>
+    <div class="kpi"><div class="n">覆盖行业</div>
+      <div class="v">${d.industryCount || 0}<span style="font-size:14px;font-weight:500;color:var(--text3)"> 个</span></div>
+      <div class="l">单行业最多 ${maxCount} 只</div></div>
+    <div class="kpi"><div class="n">最大集中度</div>
+      <div class="v ${concCls}">${concentration.toFixed(0)}%</div>
+      <div class="l">${concentration > 30 ? '偏高，注意同涨同跌' : '分散度正常'}</div></div>
+    <div class="kpi"><div class="n">平均评分</div>
+      <div class="v">${avgScore != null ? avgScore.toFixed(1) : '-'}</div>
+      <div class="l">满分 100</div></div>`;
+}
+
+/** 行业标签：点一下只看该行业，再点取消 */
+function renderPoolChips(d) {
+  const card = document.getElementById('poolIndustryCard');
+  const box = document.getElementById('poolChips');
+  const inds = d.industries || [];
+  if (inds.length <= 1) {
+    // 只有一个行业（多为降级模式），筛选没意义，不显示
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+  const total = d.size || (d.items || []).length;
+  let html = `<button class="ind-chip ${poolFilterIndustry === null ? 'active' : ''}"
+      onclick="filterIndustry(null)">全部 <b>${total}</b></button>`;
+  for (const it of inds) {
+    const active = poolFilterIndustry === it.name ? 'active' : '';
+    html += `<button class="ind-chip ${active}" onclick="filterIndustry('${escapeAttr(it.name)}')">
+      ${escapeHtml(it.name)} <b>${it.count}</b></button>`;
+  }
+  box.innerHTML = html;
+}
+
+function filterIndustry(name) {
+  poolFilterIndustry = name;
+  if (!poolData) return;
+  renderPoolChips(poolData);
+  renderPoolGroups(poolData);
+}
+
+/** 按行业分组渲染，每组可折叠 */
+function renderPoolGroups(d) {
+  const box = document.getElementById('poolBox');
+  const items = d.items || [];
+
+  // 先按行业分组，顺序沿用后端给的 industries（只数降序）
+  const order = (d.industries || []).map(x => x.name);
+  const groups = new Map();
+  for (const c of items) {
+    const key = (c.industry == null || c.industry === '') ? '未分类' : c.industry;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  // 组内按评分降序：同一个行业里，最该看的排最前
+  for (const arr of groups.values()) {
+    arr.sort((a, b) => (b.score || 0) - (a.score || 0));
+  }
+
+  // 按后端给的顺序排，未分类放最后
+  const keys = [...groups.keys()].sort((a, b) => {
+    if (a === '未分类') return 1;
+    if (b === '未分类') return -1;
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    return a.localeCompare(b, 'zh');
+  });
+
+  const shown = poolFilterIndustry === null ? keys : keys.filter(k => k === poolFilterIndustry);
+  if (!shown.length) {
+    box.innerHTML = '<div class="empty">该行业暂无入选股票。</div>';
+    return;
+  }
+
+  let html = '';
+  for (const key of shown) {
+    const arr = groups.get(key);
+    // 筛选时强制展开，否则点了标签看不到内容会以为坏了
+    const collapsed = poolFilterIndustry === null && poolCollapsed.has(key);
+    html += `<div class="pool-group ${collapsed ? 'collapsed' : ''}">
+      <div class="pool-group-head" onclick="toggleGroup('${escapeAttr(key)}')">
+        <span class="pg-arrow">▾</span>
+        <span class="pg-name">${escapeHtml(key)}</span>
+        <span class="pg-count">${arr.length} 只</span>
+        <span class="pg-sum">${groupSummary(arr)}</span>
+      </div>
+      <div class="pool-group-body">
+        ${poolTable(arr)}
+      </div>
+    </div>`;
+  }
+  box.innerHTML = html;
+
+  // 分组数统计 + 「全部折叠」按钮的显示状态
+  const totalGroups = keys.length;
+  document.getElementById('poolGroupMeta').textContent =
+    poolFilterIndustry === null
+      ? `${totalGroups} 个行业 · 共 ${items.length} 只`
+      : `${poolFilterIndustry} · ${(groups.get(poolFilterIndustry) || []).length} 只（共 ${items.length} 只）`;
+  const btn = document.getElementById('poolToggleBtn');
+  btn.style.display = shown.length > 1 ? '' : 'none';
+  updateToggleBtnText();
+}
+
+/** 组标题右侧的一句话摘要：这个板块的平均分和 ROE 中位水平 */
+function groupSummary(arr) {
+  const parts = [];
+  const scored = arr.filter(x => x.score != null);
+  if (scored.length) {
+    const avg = scored.reduce((s, x) => s + x.score, 0) / scored.length;
+    parts.push('均分 ' + avg.toFixed(0));
+  }
+  const roes = arr.filter(x => x.roe != null).map(x => x.roe).sort((a, b) => a - b);
+  if (roes.length) {
+    const mid = roes[Math.floor(roes.length / 2)];
+    parts.push('ROE ' + mid + '%');
+  }
+  return parts.join(' · ');
+}
+
+/** 单个分组内的表格。列比原来精简：行业列去掉（分组标题已说明），加上操作 */
+function poolTable(arr) {
+  let html = `<div class="table-wrap"><table><thead><tr>
+    <th>代码</th><th>名称</th><th>行业地位</th><th>市值(亿)</th>
+    <th>PE</th><th>ROE</th><th>净利同比</th><th>评分</th><th></th>
+  </tr></thead><tbody>`;
+  for (const c of arr) {
+    const rank = c.industryRank
+      ? `${c.industryRank}${c.industryPeerCount ? '/' + c.industryPeerCount : ''}` : '-';
+    const rankCls = c.industryRank === 1 ? 'tag buy' : 'sub';
+    html += `<tr>
+      <td>${c.code}</td>
+      <td>${escapeHtml(c.name || '')}</td>
+      <td><span class="${rankCls}">${rank}</span></td>
+      <td>${c.totalMarketCap ? money(c.totalMarketCap / 1e8) : '-'}</td>
+      <td>${c.pe != null ? num(c.pe) : '-'}</td>
+      <td>${c.roe != null ? c.roe + '%' : '-'}</td>
+      <td class="${c.profitGrowth > 0 ? 'up' : (c.profitGrowth < 0 ? 'down' : '')}">
+        ${c.profitGrowth != null ? signed(c.profitGrowth) + '%' : '-'}</td>
+      <td><b>${c.score != null ? c.score : '-'}</b></td>
+      <td><button class="btn secondary sm" onclick="scanStock('${c.code}')">看信号</button></td>
+    </tr>`;
+  }
+  html += '</tbody></table></div>';
+  return html;
+}
+
+function toggleGroup(key) {
+  if (poolCollapsed.has(key)) {
+    poolCollapsed.delete(key);
+  } else {
+    poolCollapsed.add(key);
+  }
+  if (poolData) renderPoolGroups(poolData);
+}
+
+/** 全部折叠 / 全部展开 */
+function toggleAllGroups() {
+  if (!poolData) return;
+  const items = poolData.items || [];
+  const keys = [...new Set(items.map(c =>
+    (c.industry == null || c.industry === '') ? '未分类' : c.industry))];
+  const visible = poolFilterIndustry === null ? keys : keys.filter(k => k === poolFilterIndustry);
+  const allCollapsed = visible.every(k => poolCollapsed.has(k));
+  if (allCollapsed) {
+    visible.forEach(k => poolCollapsed.delete(k));
+  } else {
+    visible.forEach(k => poolCollapsed.add(k));
+  }
+  renderPoolGroups(poolData);
+}
+
+function updateToggleBtnText() {
+  const btn = document.getElementById('poolToggleBtn');
+  if (!poolData) return;
+  const items = poolData.items || [];
+  const keys = [...new Set(items.map(c =>
+    (c.industry == null || c.industry === '') ? '未分类' : c.industry))];
+  const visible = poolFilterIndustry === null ? keys : keys.filter(k => k === poolFilterIndustry);
+  const allCollapsed = visible.length > 0 && visible.every(k => poolCollapsed.has(k));
+  btn.textContent = allCollapsed ? '全部展开' : '全部折叠';
+}
+
+// HTML 转义：股票名/行业名来自外部接口，直接拼进 innerHTML 有注入风险
+function escapeHtml(s) {
+  if (s == null) return '';
+  return String(s).replace(/[&<>"']/g, m => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[m]));
+}
+
+// 属性里用：行业名可能含引号，单双引号都要处理
+function escapeAttr(s) {
+  if (s == null) return '';
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+}
+
+/**
+ * 看单只票的规则信号（不交易，只看现在的 6 个零件各站哪边）。
+ *
+ * <p>为什么放在池里：池子告诉你"这票基本面合格"，但真正决定买不买的是技术面。
+ * 原来要切到别的页面查，现在池里直接点开看，省一次跳转。
+ */
+async function scanStock(code) {
+  const box = document.getElementById('scanResult');
+  const dlg = document.getElementById('scanDialog');
+  box.innerHTML = '<div class="loading"><span class="spinner"></span> 读取 K 线并计算信号…</div>';
+  dlg.style.display = 'flex';
+  try {
+    const d = await api('/scan/' + encodeURIComponent(code));
+    const sigMap = { BUY: ['买入信号', 'buy'], SELL: ['卖出信号', 'sell'], HOLD: ['观望', 'hold'] };
+    const [sigText, sigCls] = sigMap[d.signal] || [d.signal || '-', 'hold'];
+    const votes = (arr) => (arr && arr.length) ? arr.join('、') : '无';
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+        <b style="font-size:16px">${escapeHtml(d.code || code)}</b>
+        <span class="tag ${sigCls}">${escapeHtml(sigText)}</span>
+        <span class="hint" style="margin-left:auto">收盘 ${d.close ?? '-'}</span>
+      </div>
+      <div class="rule-row"><span>多头零件</span><b class="up">${d.buyVotes ?? 0} 个</b>
+        <span class="sub">${escapeHtml(votes(d.bullNames))}</span></div>
+      <div class="rule-row"><span>空头零件</span><b class="down">${d.sellVotes ?? 0} 个</b>
+        <span class="sub">${escapeHtml(votes(d.bearNames))}</span></div>
+      <div class="rule-row"><span>趋势门</span>
+        <b class="${d.trendGate ? 'up' : 'down'}">${d.trendGate ? '通过' : '未通过'}</b>
+        <span class="sub">MA20 ${d.ma20 ?? '-'} / MA60 ${d.ma60 ?? '-'}</span></div>
+      <div class="rule-row"><span>分歧日</span>
+        <b class="${d.divergence ? 'down' : ''}">${d.divergence ? '是（不建仓）' : '否'}</b>
+        <span class="sub">振幅 &gt; 8% 且实体 &lt; 2%</span></div>
+      <div class="rule-row"><span>ATR / 建议止损</span>
+        <b>${d.atr ?? '-'}</b>
+        <span class="sub">止损 ${d.suggestStop ?? '-'}</span></div>
+      ${d.detail ? `<div class="hint" style="margin-top:12px">${escapeHtml(d.detail)}</div>` : ''}`;
+  } catch (ex) {
+    box.innerHTML = '<div class="empty">' + escapeHtml(ex.message) + '</div>';
+  }
+}
+
+function closeScan() {
+  document.getElementById('scanDialog').style.display = 'none';
 }
 
 /* ---------- 成交记录 ---------- */
@@ -639,25 +1037,37 @@ async function generateReport() {
 async function triggerDecide() {
   const btn = document.getElementById('decideBtn');
   btn.disabled = true;
-  btn.textContent = '决策中…';
+  const restore = () => { btn.disabled = false; btn.textContent = '立即决策一轮'; };
   try {
-    const r = await api('/decide', { method: 'POST' });
-    if (!r.ran) {
-      toast('本轮跳过：' + (r.skippedReason || '未知原因'), 'warn');
+    // 决策是异步任务：POST 只提交，立即返回 roundId；冷启动首轮可能几分钟，轮询而非干等超时
+    const started = await api('/decide', { method: 'POST' });
+    const roundId = started.roundId;
+    let final = null;
+    let waited = 0;
+    for (;;) {
+      btn.textContent = '决策中…' + (waited > 0 ? '（已等待 ' + Math.round(waited / 1000) + 's）' : '');
+      await new Promise(r => setTimeout(r, 2000));
+      waited += 2000;
+      const st = await api('/decide/result/' + roundId);
+      if (st.status === 'DONE') { final = st.result; break; }
+      if (st.status === 'FAILED') throw new Error(st.error || '决策执行失败');
+      if (waited > 15 * 60 * 1000) throw new Error('等待决策结果超时（15 分钟），任务仍在后台运行');
+    }
+    if (!final.ran) {
+      toast('本轮跳过：' + (final.skippedReason || '未知原因'), 'warn');
     } else {
       const parts = [];
-      if (r.buyCount) parts.push('买入 ' + r.buyCount + ' 笔');
-      if (r.sellCount) parts.push('卖出 ' + r.sellCount + ' 笔');
+      if (final.buyCount) parts.push('买入 ' + final.buyCount + ' 笔');
+      if (final.sellCount) parts.push('卖出 ' + final.sellCount + ' 笔');
       if (!parts.length) parts.push('本轮不操作');
-      toast('扫描 ' + r.scanned + ' 只，' + parts.join('，') + '（耗时 ' + r.elapsedMs + 'ms）', 'ok');
-      if (r.actions && r.actions.length) console.log('本轮动作：', r.actions);
+      toast('扫描 ' + final.scanned + ' 只，' + parts.join('，') + '（耗时 ' + final.elapsedMs + 'ms）', 'ok');
+      if (final.actions && final.actions.length) console.log('本轮动作：', final.actions);
     }
     loadOverview();
   } catch (ex) {
     toast(ex.message, 'bad');
   } finally {
-    btn.disabled = false;
-    btn.textContent = '立即决策一轮';
+    restore();
   }
 }
 
@@ -667,14 +1077,292 @@ async function manualOrder() {
   const code = document.getElementById('moCode').value.trim();
   const dir = document.getElementById('moDir').value;
   const shares = Number(document.getElementById('moShares').value);
+  const note = document.getElementById('moNote').value.trim();
   if (!/^\d{6}$/.test(code)) { toast('请输入 6 位股票代码', 'warn'); return; }
   if (!(shares >= 100)) { toast('股数至少 100 股', 'warn'); return; }
   if (!confirm(`确认${dir === 'BUY' ? '买入' : '卖出'} ${code} ${shares} 股？`)) return;
   try {
-    const r = await api('/order', { method: 'POST', body: { code, direction: dir, shares } });
+    const r = await api('/order', { method: 'POST', body: { code, direction: dir, shares, note } });
     toast(r.message, 'ok');
     document.getElementById('moShares').value = '';
+    document.getElementById('moNote').value = '';
     loadOverview();
+  } catch (ex) {
+    toast(ex.message, 'bad');
+  }
+}
+
+/* ============================================================
+   积存金（独立账户）
+   与股票盘共用登录 token，但资金、持仓、成交、邮件都是另一套
+   ============================================================ */
+
+function p2(v) {
+  if (v == null || isNaN(v)) return '-';
+  return Number(v).toFixed(2);
+}
+
+async function loadGold() {
+  try {
+    const d = await api('/gold/overview');
+    state.gold = d;
+    renderGoldKpis(d);
+    renderGoldPosition(d);
+    document.getElementById('goRefPrice').value = d.price != null ? p2(d.price) : '';
+    document.getElementById('goldUpdateTime').textContent =
+      '更新于 ' + (d.serverTime || '').replace('T', ' ').slice(0, 19);
+    document.getElementById('goldNote').textContent =
+      '独立账户：初始本金 ' + money(d.initialCapital) + ' 元，当前总资产 ' + money(d.totalAsset) + ' 元。'
+      + '成本只有银行点差 ' + d.spreadPct + '%（买卖各半），没有佣金/印花税/过户费；'
+      + (d.sessionCheck ? ('交易时间 ' + d.sessionText + '。') : '当前已关闭交易时段校验（sim.gold.session-check=false）。')
+      + (d.quoteOk ? '' : ' 当前取不到上海金行情，持仓暂按成本价估值。');
+    renderGoldCostHint();
+  } catch (ex) {
+    toast(ex.message, 'bad');
+  }
+}
+
+function renderGoldKpis(d) {
+  const pnlCls = v => v > 0 ? 'up' : (v < 0 ? 'down' : '');
+  const goldCls = d.goldPctChange > 0 ? 'up' : (d.goldPctChange < 0 ? 'down' : '');
+  document.getElementById('goldKpis').innerHTML = `
+    <div class="kpi"><div class="n">上海金参考价</div>
+      <div class="v gold-price">${d.price != null ? p2(d.price) : '-'}</div>
+      <div class="l ${goldCls}">${d.goldPctChange != null ? signed(d.goldPctChange) + '%' : '元/克'}</div></div>
+    <div class="kpi"><div class="n">总资产</div>
+      <div class="v">${money(d.totalAsset)}</div><div class="l">元（独立账户）</div></div>
+    <div class="kpi"><div class="n">当日盈亏</div>
+      <div class="v ${pnlCls(d.dayPnl)}">${signed(d.dayPnl)}</div>
+      <div class="l">${signed(d.dayPnlPct)}%</div></div>
+    <div class="kpi"><div class="n">累计收益</div>
+      <div class="v ${pnlCls(d.totalReturnPct)}">${signed(d.totalReturnPct)}%</div>
+      <div class="l">${signed(d.totalPnl)} 元</div></div>
+    <div class="kpi"><div class="n">可用现金</div>
+      <div class="v">${money(d.cash)}</div><div class="l">元</div></div>
+    <div class="kpi"><div class="n">持仓</div>
+      <div class="v">${num(d.grams)}</div>
+      <div class="l">克 · 市值 ${money(d.positionValue)} 元</div></div>`;
+}
+
+function renderGoldPosition(d) {
+  const box = document.getElementById('goldPosBox');
+  const hint = document.getElementById('goldPosHint');
+  if (!d.grams || d.grams <= 0) {
+    box.innerHTML = '<div class="empty">当前没有积存金持仓，全部是现金。<br>'
+      + '积存金适合「攒克数」，不必为了交易而交易；点差是确定的成本。</div>';
+    hint.textContent = '';
+    return;
+  }
+  const cls = d.floatingPnl > 0 ? 'up' : (d.floatingPnl < 0 ? 'down' : '');
+  box.innerHTML = `
+    <div class="rules-list">
+      <div class="rule-row"><span>持有 / 可赎回</span>
+        <b>${num(d.grams)} 克 / ${num(d.availableGrams)} 克</b></div>
+      <div class="rule-row"><span>成本价 / 现价</span>
+        <b>${p2(d.costPrice)} / ${p2(d.price)} 元/克</b></div>
+      <div class="rule-row"><span>成本金额 / 市值</span>
+        <b>${money(d.costAmount)} / ${money(d.positionValue)} 元</b></div>
+      <div class="rule-row"><span>浮动盈亏</span>
+        <b class="${cls}">${signed(d.floatingPnl)} 元（${signed(d.floatingPnlPct)}%）</b></div>
+    </div>`;
+  hint.textContent = '积存金 T+0：当日买入当日可赎回；已实现盈亏累计 ' + signed(d.realizedPnl) + ' 元。';
+}
+
+/** 下单前的金额预估：让「点差吃掉多少」在下单前就看得见 */
+function renderGoldCostHint() {
+  const d = state.gold;
+  const el = document.getElementById('goldCostHint');
+  if (!el) return;
+  const grams = Number(document.getElementById('goGrams').value || 0);
+  const dir = document.getElementById('goDir').value;
+  if (!d) { el.textContent = '按上海金参考价 ± 点差成交'; return; }
+  if (d.price == null) { el.textContent = '取不到金价，暂时无法下单'; return; }
+  const half = d.spreadPct / 200;
+  const fill = dir === 'BUY' ? d.price * (1 + half) : d.price * (1 - half);
+  const amount = fill * grams;
+  const spread = Math.abs(fill - d.price) * grams;
+  const verb = dir === 'BUY' ? '买入' : '赎回';
+  el.textContent = `${verb} ${grams || 0} 克：预计成交 ${fill.toFixed(2)} 元/克，`
+    + `成交额 ${money(amount)} 元，点差成本 ${money(spread)} 元；可用现金 ${money(d.cash)} 元`;
+}
+
+function goldQuick(n) {
+  document.getElementById('goGrams').value = n;
+  renderGoldCostHint();
+}
+
+function goldSellAll() {
+  const d = state.gold;
+  document.getElementById('goDir').value = 'SELL';
+  if (!d || !d.availableGrams) {
+    toast('当前没有可赎回的积存金', 'warn');
+    renderGoldCostHint();
+    return;
+  }
+  document.getElementById('goGrams').value = Math.floor(d.availableGrams);
+  renderGoldCostHint();
+}
+
+async function goldOrder() {
+  const dir = document.getElementById('goDir').value;
+  const grams = Math.floor(Number(document.getElementById('goGrams').value));
+  const note = document.getElementById('goNote').value.trim();
+  if (!(grams >= 1)) { toast('请输入整克数，至少 1 克', 'warn'); return; }
+  const d = state.gold;
+  if (d && d.sessionCheck && !d.inSession
+      && !confirm('当前不在积存金交易时段（' + d.sessionText + '）。\n继续提交会被拒绝，仍要试吗？')) {
+    return;
+  }
+  const verb = dir === 'BUY' ? '买入' : '赎回';
+  if (!confirm(`确认${verb} ${grams} 克积存金？\n按当前上海金参考价 ± 点差成交，点差已含在成交价里。`)) return;
+  try {
+    const r = await api('/gold/order', { method: 'POST', body: { direction: dir, grams, note } });
+    toast(r.message, 'ok');
+    document.getElementById('goGrams').value = '';
+    document.getElementById('goNote').value = '';
+    loadGold();
+    loadGoldOrders();
+  } catch (ex) {
+    toast(ex.message, 'bad');
+  }
+}
+
+async function loadGoldOrders() {
+  const box = document.getElementById('goldOrderBox');
+  const date = document.getElementById('goldOrderDate').value;
+  box.innerHTML = '<div class="loading"><span class="spinner"></span> 加载中…</div>';
+  try {
+    const d = await api('/gold/orders?date=' + encodeURIComponent(date));
+    const items = d.items || [];
+    document.getElementById('goldFeeSummary').textContent = items.length
+      ? ('共 ' + items.length + ' 笔，点差成本合计 ' + money(d.spreadSum) + ' 元' +
+         (items.length ? '（点差已含在成交价里，不额外扣现金）' : ''))
+      : '';
+    if (!items.length) {
+      box.innerHTML = '<div class="empty">这一天没有积存金成交。</div>';
+      return;
+    }
+    let html = `<table><thead><tr>
+      <th>时间</th><th>方向</th><th>成交价(元/克)</th><th>克数</th><th>成交额</th>
+      <th>点差成本</th><th>现金变动</th><th>已实现</th><th>理由</th><th>来源</th>
+    </tr></thead><tbody>`;
+    for (const o of items) {
+      const isBuy = o.direction === 'BUY';
+      const why = o.note && o.note !== '手工下单' ? escapeHtml(o.note) : '-';
+      html += `<tr>
+        <td class="sub">${(o.time || '').replace('T', ' ').slice(5, 19)}</td>
+        <td><span class="tag ${isBuy ? 'buy' : 'sell'}">${isBuy ? '买入' : '赎回'}</span></td>
+        <td>${p2(o.fillPrice)}</td>
+        <td>${num(o.grams)} 克</td>
+        <td>${money(o.amount)}</td>
+        <td>${num(o.spreadCost)}</td>
+        <td class="${o.netCashFlow > 0 ? 'up' : 'down'}">${signed(o.netCashFlow)}</td>
+        <td class="${o.realizedPnl > 0 ? 'up' : (o.realizedPnl < 0 ? 'down' : '')}">${o.realizedPnl != null ? signed(o.realizedPnl) : '-'}</td>
+        <td class="sub">${why}</td>
+        <td class="sub">${o.source === 'MANUAL' ? '手工' : (o.source === 'AI' ? 'AI' : '规则')}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    box.innerHTML = html;
+  } catch (ex) {
+    box.innerHTML = '<div class="empty">' + escapeHtml(ex.message) + '</div>';
+  }
+}
+
+async function loadGoldReports() {
+  const box = document.getElementById('goldReportList');
+  box.innerHTML = '<div class="loading"><span class="spinner"></span> 加载中…</div>';
+  try {
+    const d = await api('/gold/reports?limit=20');
+    const items = d.items || [];
+    if (!items.length) {
+      box.innerHTML = '<div class="empty">还没有积存金日报。<br>交易日 22:35 会自动生成并发送（独立邮件），也可以点上方按钮立即生成。</div>';
+      return;
+    }
+    let html = `<table><thead><tr>
+      <th>日期</th><th>总资产</th><th>当日盈亏</th><th>累计</th><th>相对金价</th>
+      <th>操作</th><th>点差成本</th><th></th>
+    </tr></thead><tbody>`;
+    for (const r of items) {
+      html += `<tr>
+        <td><b>${r.reportDate}</b></td>
+        <td>${money(r.totalAsset)}</td>
+        <td class="${r.dayPnl > 0 ? 'up' : (r.dayPnl < 0 ? 'down' : '')}">${signed(r.dayPnl)}<div class="sub">${signed(r.dayPnlPct)}%</div></td>
+        <td class="${r.totalReturnPct > 0 ? 'up' : (r.totalReturnPct < 0 ? 'down' : '')}">${signed(r.totalReturnPct)}%</td>
+        <td class="${r.excessPct > 0 ? 'up' : (r.excessPct < 0 ? 'down' : '')}">${r.excessPct != null ? signed(r.excessPct) + '%' : '-'}</td>
+        <td>买 ${r.buyCount || 0} / 卖 ${r.sellCount || 0}</td>
+        <td>${num(r.totalFee)}</td>
+        <td><button class="btn ghost sm" onclick="openGoldReport('${r.reportDate}')">查看</button></td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    box.innerHTML = html;
+  } catch (ex) {
+    box.innerHTML = '<div class="empty">' + escapeHtml(ex.message) + '</div>';
+  }
+}
+
+async function openGoldReport(date) {
+  const box = document.getElementById('goldReportDetail');
+  box.style.display = 'block';
+  box.innerHTML = '<div class="loading"><span class="spinner"></span> 加载中…</div>';
+  try {
+    const r = await api('/gold/report/' + date);
+    box.innerHTML = `<div class="kpis" style="margin-bottom:14px">
+        <div class="kpi"><div class="n">总资产</div><div class="v">${money(r.totalAsset)}</div></div>
+        <div class="kpi"><div class="n">当日</div><div class="v ${r.dayPnl > 0 ? 'up' : (r.dayPnl < 0 ? 'down' : '')}">${signed(r.dayPnlPct)}%</div></div>
+        <div class="kpi"><div class="n">相对金价</div><div class="v ${r.excessPct > 0 ? 'up' : (r.excessPct < 0 ? 'down' : '')}">${r.excessPct != null ? signed(r.excessPct) + '%' : '-'}</div></div>
+        <div class="kpi"><div class="n">点差成本</div><div class="v">${num(r.totalFee)}</div></div>
+      </div>
+      <h3>${date} 积存金复盘</h3>
+      ${renderMarkdownLite(r.summary || '')}
+      ${r.outlook ? `<div class="report-outlook">${renderMarkdownLite(r.outlook)}</div>` : ''}`;
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (ex) {
+    box.innerHTML = '<div class="empty">' + escapeHtml(ex.message) + '</div>';
+  }
+}
+
+async function goldGenerateReport() {
+  try {
+    const d = await api('/gold/report/generate', { method: 'POST', body: { date: todayStr() } });
+    toast(d.message || '报告已生成', 'ok');
+    loadGoldReports();
+    setTimeout(() => openGoldReport(d.reportDate), 300);
+  } catch (ex) {
+    toast(ex.message, 'bad');
+  }
+}
+
+async function loadGoldRules() {
+  try {
+    const r = await api('/gold/rules');
+    const rows = [
+      ['最小交易单位', r.minGram + ' 克（整克）'],
+      ['成本', r.fee],
+      ['点差', r.spreadPct + '%（买卖合计，买卖各半）'],
+      ['交易时间', r.session + (r.sessionCheck ? '' : '（当前未校验）')],
+      ['交割', r.settlement],
+      ['账户', r.initialCapital],
+      ['行情', r.quote]
+    ];
+    document.getElementById('goldRulesBox').innerHTML = rows.map(([k, v]) =>
+      `<div class="rule-row"><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('');
+  } catch (e) {}
+}
+
+async function resetGoldAccount() {
+  const first = confirm('重置积存金模拟盘：清空克数持仓、积存金成交和积存金日报。\n\n股票模拟盘的持仓/成交/报告不受影响。\n\n继续？');
+  if (!first) return;
+  const second = prompt('请输入 RESET 以确认（区分大小写）：');
+  if (second !== 'RESET') {
+    toast('已取消', 'warn');
+    return;
+  }
+  try {
+    const r = await api('/gold/reset', { method: 'POST', body: { confirm: 'RESET' } });
+    toast(r.message || '已重置', 'ok');
+    showPage('gold');
   } catch (ex) {
     toast(ex.message, 'bad');
   }

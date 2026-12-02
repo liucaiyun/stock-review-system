@@ -60,6 +60,25 @@ public class ApiExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of("message", msg));
     }
 
+    /**
+     * 请求体缺失或格式不对 → 400，不是 500。
+     *
+     * <p>这类错误百分之百是调用方的问题（漏传 body、Content-Type 写错、JSON 不合法），
+     * 记成 ERROR 会让日志里的人以为自己写错了服务端代码。
+     */
+    @ExceptionHandler({
+            org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.bind.MissingRequestHeaderException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
+            org.springframework.web.bind.MethodArgumentNotValidException.class
+    })
+    public ResponseEntity<Map<String, String>> badRequestDetail(Exception ex) {
+        String msg = ex.getMessage() == null ? "请求格式不正确" : ex.getMessage();
+        log.warn("请求格式错误：{}", msg);
+        return ResponseEntity.badRequest().body(Map.of("message", msg));
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, String>> upstream(IllegalStateException ex) {
         String msg = ex.getMessage() == null ? "操作失败" : ex.getMessage();

@@ -23,7 +23,21 @@ public final class AShareRules {
     /** ETF / LOF 也按 100 份一手 */
     public static final int ETF_LOT_SIZE = 100;
 
+    /** 积存金的统一代码（模拟盘内部标识，不是股票代码） */
+    public static final String GOLD_CODE = "GOLD";
+
+    /** 积存金的行情标识：非 A 股 secid，行情走 GoldQuoteClient */
+    public static final String GOLD_SECID = "GOLD.AUTD";
+
+    /** 积存金最小交易单位：1 克 */
+    public static final double GOLD_MIN_GRAM = 1.0;
+
     private AShareRules() {}
+
+    /** 是否积存金（模拟盘内部代码 GOLD） */
+    public static boolean isGold(String code) {
+        return GOLD_CODE.equals(code);
+    }
 
     /** 是否 ETF/LOF（代码段判定，与复盘系统的 assetType 口径保持一致） */
     public static boolean isFund(String code) {
@@ -63,6 +77,10 @@ public final class AShareRules {
      * @param st 是否 ST/*ST（名称含 ST 即按 ST 处理）
      */
     public static double limitPct(String code, boolean st) {
+        if (isGold(code)) {
+            // 积存金没有涨跌停，该值不应被用到；给 0 便于在排查时暴露误用
+            return 0;
+        }
         if (isFund(code)) {
             // ETF 涨跌幅限制 10%
             return 0.10;
@@ -111,9 +129,23 @@ public final class AShareRules {
         return Math.max(shares, 0);
     }
 
-    /** 把股数向下取整到整手 */
+    /** 把股数向下取整到整手；积存金按克，取整克即可 */
     public static double roundToLot(double shares, String code) {
+        if (isGold(code)) {
+            return Math.max(0, Math.floor(shares));
+        }
         int lot = isFund(code) ? ETF_LOT_SIZE : LOT_SIZE;
         return Math.floor(shares / lot) * lot;
+    }
+
+    /**
+     * 积存金能买的最大克数（按现金与含点差的买入价估算，留 0.1% 余量防「差几块钱」）。
+     */
+    public static int maxGoldGrams(double cash, double buyPrice) {
+        if (!(buyPrice > 0) || !(cash > 0)) {
+            return 0;
+        }
+        double budget = cash / 1.001;
+        return Math.max((int) Math.floor(budget / buyPrice), 0);
     }
 }

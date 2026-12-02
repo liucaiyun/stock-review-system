@@ -76,6 +76,30 @@ public class SimOrder {
     /** 本笔卖出的已实现盈亏（含全部费用），买入为 null 或 0 */
     private Double realizedPnl;
 
+    /**
+     * 成交后的仓位快照。
+     *
+     * <p>为什么要把这些数字<b>存在订单上</b>，而不是发邮件时再算：邮件可能延迟半小时才发，
+     * 期间又成交了别的单，事后算出来的「仓位」已经不是这笔交易当时的处境。
+     * 复盘要问的是「我买它的时候，它已经占了我多少钱」，只有当时的快照能回答。
+     *
+     * <p>老订单这些字段为 null，邮件里不显示这一段——不补算，免得给出一个假的「当时」。
+     */
+    /** 成交后账户可用现金 */
+    private Double cashAfter;
+
+    /** 成交后总资产（现金 + 持仓市值） */
+    private Double totalAssetAfter;
+
+    /** 成交后该标的市值 */
+    private Double codeValueAfter;
+
+    /** 成交后该标的市值占总资产（%） */
+    private Double codePctAfter;
+
+    /** 成交后全部持仓市值占总资产（%） */
+    private Double positionPctAfter;
+
     private LocalDate tradeDate;
 
     private LocalDateTime tradeTime;
@@ -132,6 +156,16 @@ public class SimOrder {
     public void setNetCashFlow(Double netCashFlow) { this.netCashFlow = netCashFlow; }
     public Double getRealizedPnl() { return realizedPnl; }
     public void setRealizedPnl(Double realizedPnl) { this.realizedPnl = realizedPnl; }
+    public Double getCashAfter() { return cashAfter; }
+    public void setCashAfter(Double cashAfter) { this.cashAfter = cashAfter; }
+    public Double getTotalAssetAfter() { return totalAssetAfter; }
+    public void setTotalAssetAfter(Double totalAssetAfter) { this.totalAssetAfter = totalAssetAfter; }
+    public Double getCodeValueAfter() { return codeValueAfter; }
+    public void setCodeValueAfter(Double codeValueAfter) { this.codeValueAfter = codeValueAfter; }
+    public Double getCodePctAfter() { return codePctAfter; }
+    public void setCodePctAfter(Double codePctAfter) { this.codePctAfter = codePctAfter; }
+    public Double getPositionPctAfter() { return positionPctAfter; }
+    public void setPositionPctAfter(Double positionPctAfter) { this.positionPctAfter = positionPctAfter; }
     public LocalDate getTradeDate() { return tradeDate; }
     public void setTradeDate(LocalDate tradeDate) { this.tradeDate = tradeDate; }
     public LocalDateTime getTradeTime() { return tradeTime; }
