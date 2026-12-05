@@ -37,6 +37,7 @@
 | 同花顺导入 | 导入客户端导出的成交明细 |
 | 实盘信号成绩单 | 每次打开今日复盘都把当天判断存一条（同一天重复刷新只更新），事后用真实走势对账：各结论的次日/5日命中率与平均收益。**这是唯一不能调参的验证**——回测能挑参数，实盘日志不能，所以它更能说明打法在你自己的自选上有没有方向性 |
 | 邮件通知 | **只发两类**：① 收盘日报（重点回答「今天为什么没买」：按归因把候选分成「趋势门未过 / 共振不足 / 分歧日 / 差一个共振」并给出最接近买点的几只）；② 模拟盘成交通知。破线提醒不发邮件，留在页面顶部横幅。QQ 邮箱 SMTP，授权码写入 `config/secret.properties`（不在 Git 里） |
+| AI 模拟盘 | **独立虚拟账户 10 万**（股票盘），不与真实持仓混。交易日 9:00–14:30 每 30 分钟自动决策一轮：先按规则引擎筛出候选，再交给 AI（DeepSeek / 火山方舟）给买卖建议，AI 失败自动熔断退回规则策略；人工点「立即决策」走异步接口，秒回一个 `roundId`，后台跑完再轮询结果，不会卡住页面。含 A 股 T+1/整手/涨跌停/费用拆分、仓位上限、盘前预热与 K 线并行拉取、每日复盘与成交通知 |
 | 积存金模拟 | **独立账户 10 万**，按克买卖上海金（Au(T+D) 参考价），只有银行点差成本（无佣金/印花税），T+0，交易时间周一至周五 9:10–22:30。持仓、成交、日报与股票盘完全分开，**邮件也是独立通道**（标题带「【积存金】」，收件人可用 `stock.mail.gold.to` 单独指定） |
 
 ### 配置外置与部署（改配置不用重新打包）
@@ -69,6 +70,19 @@ package.bat
 ```
 生成 `dist\stock-review-<日期>\`，内含 jar、config 模板、`start.bat`、`部署说明.txt`。整个文件夹拷过去，填好配置双击启动即可。
 
+**手动复制 jar 时，这四样要一起拷，缺一不可**：
+
+| 要拷的东西 | 作用 | 漏掉的后果 |
+|---|---|---|
+| `stock-review-system-1.0.0.jar` | 程序本体（积存金代码已打进去） | 用旧 jar 则没有新功能 |
+| `config/secret.properties` | AI key、邮箱等私有配置 | AI 与邮件不工作 |
+| `data/` 整个目录 | H2 数据库，含持仓与**积存金账户** | 金账户会重建（多出 10 万空账户），历史数据丢失 |
+| `start.bat` | 启动脚本（纯 ASCII + CRLF） | 双击可能乱码或命令拆分错误 |
+
+> **重要：积存金账户数据存在 `data/` 的 H2 库里，不在 jar、也不在 config 里。** 只拷 jar + config、没拷 `data/`，程序会新建一个空的金账户（初始 10 万、零成交），看起来就像「金账户没了」。必须把 `data/` 一起拷过去，且**先关掉源程序再拷**，避免拷到写一半的库文件。
+
+**另一台电脑「看不到积存金」排查顺序**：① 打开的是 `sim.html`（首页 `index.html` 没有积存金，只有「模拟盘 →」按钮）→ ② `Ctrl+F5` 强刷清浏览器缓存 → ③ 确认 jar 是最新版（看文件大小约 64MB、日期）→ ④ 确认 `data/` 已拷贝 → ⑤ 看启动窗口日志有没有「积存金模拟账户就绪」这一行。
+
 ### AI 供应商：DeepSeek / 火山方舟
 
 两家都兼容 OpenAI 协议，只需改 **base-url + model + api-key** 三样，代码不用动。
@@ -84,6 +98,46 @@ package.bat
 
 火山方舟注意：模型需要先在控制台**开通**，否则同样报 404；深度思考模型响应较慢，建议把 `sim.ai.timeout-seconds` 调到 60。
 
+### AI 模拟盘（虚拟盘）
+
+从首页点「模拟盘 →」进入 `sim.html`，用 `admin` / `sim123456` 登录。这是**完全独立的虚拟账户**，初始 10 万，和真实持仓、复盘数据互不干扰。
+
+**一轮决策怎么走**
+
+```
+定时触发(交易日每30分钟) 或 手动点「立即决策」
+        │
+        ├─ 决策重入锁：上一轮没跑完，本轮直接跳过（防重复建仓）
+        ├─ 选池 → 并行拉 K 线(4线程, 单只超时跳过)
+        ├─ 规则引擎算信号：6零件(双MA/MACD/RSI/布林/突破/量价) ≥2 共振
+        │       └─ 趋势门(MA20>MA60且收盘>MA20) / 分歧日(振幅>8%且实体<2%) 过滤
+        ├─ AI 复核：把候选与持仓喂给大模型，要 JSON 买卖建议
+        │       └─ 连续失败 N 次 → 熔断 5 分钟，期间自动退回纯规则策略
+        ├─ 撮合：A股 T+1 / 整手 / 涨跌停 / 费用拆分 / 仓位上限
+        └─ 归因落库：没买的也说清是「趋势门未过 / 共振不足 / 分歧日 / 差一个共振」
+```
+
+- **手动决策是异步的**：`POST /api/sim/decide` 立即返回 `202 + roundId`（约 0.2 秒），后台跑完；页面每 2 秒轮询 `GET /api/sim/decide/result/{roundId}` 显示进度，不卡浏览器。老脚本仍可用 `POST /api/sim/decide?sync=true` 走同步等待
+- **快**：冷缓存首轮约 8–9 秒（并行拉 K 线），二次轮命中缓存约 0.4 秒；盘前 9:00 自动预热选池与持仓的 K 线
+- **归因只有一个真相源**：跳过原因在规则引擎里算好，决策层和日报直接读，不会出现两处口径打架
+- **不会被 AI 拖死**：AI 超时/返回空/JSON 解析失败连续 N 次就熔断，熔断期返回规则信号，保证每轮决策都有结果
+
+**相关配置**（放 `config/secret.properties`，均有默认值，可不配）
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `sim.initial-capital` | `100000` | 股票模拟盘初始资金 |
+| `sim.ai.enabled` | `true` | 是否启用 AI 复核 |
+| `sim.ai.base-url` / `model` / `api-key` | DeepSeek | 见上节供应商切换 |
+| `sim.ai.max-tokens` | `800` | 上游返回上限，太小会让推理模型正文为空 |
+| `sim.ai.circuit-fail-threshold` | `3` | 连续失败几次触发熔断 |
+| `sim.ai.circuit-open-seconds` | `300` | 熔断持续秒数 |
+| `sim.scan.kline-threads` | `4` | K 线并行拉取线程数 |
+| `sim.scan.kline-fetch-timeout-seconds` | `60` | 单只 K 线超时 |
+| `sim.default-username` / `sim.default-password` | `admin` / `sim123456` | 首次启动建的账号 |
+
+**积存金也在同一页**：`sim.html` 顶部点「积存金」标签进入，是与股票盘资金完全独立的第二个虚拟账户（初始 10 万，按克买卖，点差成本，T+0）。
+
 ### 邮件通知怎么开（QQ 邮箱）
 
 邮件功能默认**关闭**，不配也能正常用系统。开四步：
@@ -91,20 +145,14 @@ package.bat
 **1. 拿授权码**（不是登录密码）
 QQ 邮箱 → 设置 → 账户 → 开启「IMAP/SMTP 服务」→ 生成授权码（16 位）
 
-**2. 设环境变量**（Windows CMD）
-```cmd
-set MAIL_ENABLED=true
-set MAIL_USERNAME=你的QQ号@qq.com
-set MAIL_PASSWORD=上面生成的授权码
-set MAIL_TO=你的QQ号@qq.com
-```
-或者直接写进 `application.properties`（**不推荐**，聊天记录/截图会泄露）：
+**2. 填 `config/secret.properties`**（推荐，和 jar 放一起、不进 Git、改后重启生效）
 ```properties
 stock.mail.enabled=true
 spring.mail.username=你的QQ号@qq.com
 spring.mail.password=授权码
-stock.mail.to=你的QQ号@qq.com
+stock.mail.to=你的QQ号@qq.com,另一个人@qq.com
 ```
+`stock.mail.to` 支持**多个收件人，用英文逗号分隔**。也可用环境变量临时覆盖：`MAIL_ENABLED` / `MAIL_USERNAME` / `MAIL_PASSWORD` / `MAIL_TO`（优先级高于配置文件，见上节）。不建议直接改 jar 内 `application.properties`（重打包会覆盖、截图易泄露授权码）。
 
 **3. 重启服务，先验通道**
 ```cmd
@@ -151,7 +199,7 @@ curl -X POST http://127.0.0.1:8088/api/mail/gold/daily
 
 | 项 | 现状 |
 |---|---|
-| 监听地址 | `server.address=127.0.0.1`，只允许本机访问。这套系统**没有登录鉴权**，绑 0.0.0.0 等于把持仓和成交记录暴露给同 WiFi 的任意设备。想在手机上看：`java -jar ... --server.address=0.0.0.0`，用完就关 |
+| 监听地址 | `server.address=127.0.0.1`，只允许本机访问。**复盘页无鉴权**，绑 0.0.0.0 等于把真实持仓和成交记录暴露给同 WiFi 的任意设备；模拟盘有独立登录（`admin`/`sim123456`），但那不是网络安全边界。想在手机上看：`java -jar ... --server.address=0.0.0.0`，用完就关 |
 | 日志 | `logs/app.log`，按天 + 20MB 滚动，保留 14 天（`.gz`）。以前日志只在弹出的黑窗口里，关窗即丢 |
 | 交易日历 | `util/TradingCalendar` 内置 **2024–2026** 上交所休市安排（公告抄录，不联网）。影响两处：① 缓存 TTL 在节假日不再全天按「盘中」算；② 数据新鲜度不会把假期算成「缺 N 个交易日」（否则国庆七天会天天报「行情过期」）。表外年份自动退回「只认工作日」的宽松判断 |
 | 天数口径 | 「交易日」一律指真实开市日，不是工作日。补 2027 年及以后：在 `TradingCalendar.CLOSED_DAYS` 里按公告加日期即可 |
@@ -212,6 +260,8 @@ java -jar target\stock-review-system-1.0.0.jar --server.port=8088
 
 浏览器打开 http://localhost:8088 即可使用。
 
+- **首页 `index.html` 是复盘工作台**；点右上角「模拟盘 →」进入 `sim.html`，**AI 模拟盘和积存金都在这一页**（积存金是页面顶部的标签，不在首页）。没看到「积存金」请按 `Ctrl+F5` 强刷，排除浏览器缓存旧页面
+- **模拟盘账号**：首次启动自动建 `admin` / `sim123456`（可在模拟盘页「修改密码」里改）
 - 数据存在项目目录 `data/`（H2 文件库），不必安装 MySQL
 - H2 控制台：http://localhost:8088/h2 （JDBC URL 见 `application.properties`，用户 `sa`，密码空）
 
@@ -243,7 +293,7 @@ powershell -File tools\backtest-audit.ps1
 
 ## 技术栈
 
-Spring Boot 3.2 · Java 17 · Spring Data JPA · H2 · Caffeine 缓存 · 原生 HTML/JS · ECharts
+Spring Boot 3.2 · Java 17 · Spring Data JPA · H2 / MySQL 双库 · Caffeine 缓存（盘中/盘后自适应 TTL）· OpenAI 兼容 AI 接口（DeepSeek / 火山方舟）· 原生 HTML/JS · ECharts
 
 ## License
 
